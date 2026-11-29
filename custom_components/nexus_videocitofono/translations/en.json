@@ -49,6 +49,7 @@
         "data": {
           "enable_notify": "Enable notifications",
           "notify_targets": "Phones to notify",
+          "kiosk_targets": "Kiosks to wake from the screensaver",
           "call_sensor": "\"Incoming call\" sensor",
           "answer_button": "Answer control (optional)",
           "door_button": "Open-door control",
@@ -67,6 +68,7 @@
         "data_description": {
           "ring_hold_sec": "The automatic panel stays open at least this many seconds after a ring. Useful for intercoms that signal the call with a short pulse (e.g. Dahua ~5 s), which would otherwise vanish immediately. 0 = close as soon as the ring ends. Default 60.",
           "notify_targets": "Requires the Home Assistant app on the phone. If it is not listed, type the service name (e.g. mobile_app_johns_iphone).",
+          "kiosk_targets": "Only for wall-mounted tablets/iPads in the Companion app's kiosk mode: on a ring (door station and floor doorbell) they receive a command that hides the screensaver and shows the panel. Independent of the normal notifications (a wall tablet usually should NOT receive them, but must wake up). Local delivery: works even with the cloud off. Empty = no kiosk.",
           "answer_button": "Leave empty if your intercom has no two-way answer.",
           "hangup_button": "Leave empty if your intercom has no hang-up.",
           "camera": "The intercom camera: the video in the notification and the automatic panel.",

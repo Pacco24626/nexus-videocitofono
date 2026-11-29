@@ -30,6 +30,7 @@ from .const import (
     CONF_IOS_SOUND_CALL,
     CONF_IOS_SOUND_FLOOR,
     CONF_IOS_VOLUME,
+    CONF_KIOSK_TARGETS,
     CONF_MESSAGE,
     CONF_NOTIFY_TARGETS,
     CONF_TITLE,
@@ -50,6 +51,8 @@ from .const import (
     EVENT_ACTION,
     FLOOR_DEBOUNCE_SEC,
     FLOOR_NOTIFY_TAG,
+    KIOSK_DEBOUNCE_SEC,
+    KIOSK_HIDE_MESSAGE,
     NOTIFY_TAG,
     uses_addon,
 )
@@ -80,6 +83,7 @@ class NotifyManager:
         self.entry = entry
         self._unsub: list = []
         self._last_floor: float | None = None  # ultimo fuoriporta (monotonic), per il debounce
+        self._last_kiosk: float | None = None  # ultima sveglia kiosk (monotonic), anti-raffica
 
     def _opt(self, key: str, default):
         """Legge un'opzione (options prevale su data, poi default)."""
@@ -115,15 +119,19 @@ class NotifyManager:
         old = event.data.get("old_state")
         if new is None:
             return
+        # Solo sul fronte di salita della suonata. Non togliamo la notifica quando il
+        # sensore torna a OFF: cosi' funziona sia coi sensori "di stato" (Vimar, resta ON
+        # per tutta la chiamata) sia con quelli "a impulso" (un campanello che pulsa
+        # ON/OFF). La notifica si chiude quando si preme un'azione, oppure viene
+        # sostituita dalla suonata successiva (stesso tag).
+        if not (new.state == "on" and (old is None or old.state != "on")):
+            return
+        # Sveglia il kiosk PRIMA e INDIPENDENTEMENTE da enable_notify: un tablet a muro
+        # di solito non riceve la notifica ma deve mostrare la plancia.
+        await self._wake_kiosk()
         if not self._opt(CONF_ENABLE_NOTIFY, True):
             return
-        # Solo sul fronte di salita. Non togliamo la notifica quando il sensore
-        # torna a OFF: cosi' funziona sia coi sensori "di stato" (Vimar, resta ON
-        # per tutta la chiamata) sia con quelli "a impulso" (un campanello che
-        # pulsa ON/OFF). La notifica si chiude quando si preme un'azione, oppure
-        # viene sostituita dalla suonata successiva (stesso tag).
-        if new.state == "on" and (old is None or old.state != "on"):
-            await self._send()
+        await self._send()
 
     def _ent(self, key: str):
         """Entita' di un'azione dalle opzioni; vuota/assente -> None (nessuna azione)."""
@@ -204,8 +212,6 @@ class NotifyManager:
         old = event.data.get("old_state")
         if new is None or new.state in ("unknown", "unavailable"):
             return
-        if not self._opt(CONF_ENABLE_NOTIFY, True):
-            return
         # Un EVENT entity "spara" cambiando stato (timestamp del fire): solo un cambio verso un
         # timestamp nuovo con event_type "ring".
         if old is not None and old.state == new.state:
@@ -216,6 +222,11 @@ class NotifyManager:
         # riavvio puo' rifiltrare come "cambio" -> notifica solo se il fire e' RECENTE.
         ts = dt_util.parse_datetime(new.state)
         if ts is None or (dt_util.utcnow() - ts).total_seconds() > 30:
+            return
+        # Da qui: un fuoriporta GENUINO e recente. Sveglia il kiosk INDIPENDENTEMENTE da
+        # enable_notify (anti-raffica proprio), poi la notifica col suo debounce.
+        await self._wake_kiosk()
+        if not self._opt(CONF_ENABLE_NOTIFY, True):
             return
         # DEBOUNCE: un altro ring entro FLOOR_DEBOUNCE_SEC (rimbalzi/doppi invii) si ignora.
         now = self.hass.loop.time()
@@ -245,6 +256,23 @@ class NotifyManager:
         }
         for svc in self._opt(CONF_NOTIFY_TARGETS, []):
             await self._call_notify(svc, payload)
+
+    async def _wake_kiosk(self) -> None:
+        """Sveglia i kiosk (iPad/tablet a muro in modalita' kiosk della Companion) dallo
+        screensaver all'inizio della suonata, con anti-raffica (una sola sveglia per suonata).
+        INDIPENDENTE da enable_notify: un tablet a muro di solito non riceve la notifica ma deve
+        mostrare la plancia. Manda il solo message "kiosk_hide_screensaver" (nessun title/data),
+        consegna LOCALE (funziona col cloud spento). Niente "show" a fine chiamata (lo screensaver
+        torna col timer del kiosk); l'autoaccensione non passa di qui (non suona)."""
+        targets = self._opt(CONF_KIOSK_TARGETS, [])
+        if not targets:
+            return
+        now = self.hass.loop.time()
+        if self._last_kiosk is not None and (now - self._last_kiosk) < KIOSK_DEBOUNCE_SEC:
+            return
+        self._last_kiosk = now
+        for svc in targets:
+            await self._call_notify(svc, {"message": KIOSK_HIDE_MESSAGE})
 
     async def _call_notify(self, service: str, payload: dict) -> None:
         if not service:

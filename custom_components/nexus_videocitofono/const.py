@@ -7,12 +7,16 @@ riconfigurabili dal pannello Opzioni.
 """
 
 DOMAIN = "nexus_videocitofono"
-VERSION = "0.3.10"
+VERSION = "0.3.11"
 
 # --- chiavi di configurazione (opzioni) ---
 CONF_BRAND = "brand"  # marca scelta: guida i default del pannello Configura
 CONF_ENABLE_NOTIFY = "enable_notify"
 CONF_NOTIFY_TARGETS = "notify_targets"
+# Servizi notify.mobile_app_* dei kiosk (tablet/iPad a muro in modalita' kiosk della Companion)
+# da svegliare dallo screensaver all'inizio della suonata. INDIPENDENTE da enable_notify e dai
+# notify_targets: un tablet a muro di solito non riceve la notifica ma deve mostrare la plancia.
+CONF_KIOSK_TARGETS = "kiosk_targets"
 CONF_CALL_SENSOR = "call_sensor"
 CONF_ANSWER_BUTTON = "answer_button"
 CONF_DOOR_BUTTON = "door_button"
@@ -114,6 +118,15 @@ FLOOR_NOTIFY_TAG = "vimar_vdc_floor"
 DEFAULT_FLOOR_TITLE = "\U0001F6AA Fuoriporta"
 DEFAULT_FLOOR_MESSAGE = "Qualcuno sta suonando alla porta di casa."
 FLOOR_DEBOUNCE_SEC = 12
+
+# --- sveglia kiosk (tablet/iPad a muro) dallo screensaver all'inizio della suonata ---
+# All'inizio della suonata alla TARGA (e del fuoriporta) si manda ai dispositivi kiosk il solo
+# message "kiosk_hide_screensaver" (nessun title/data): la Companion iOS in modalita' kiosk
+# nasconde lo screensaver e mostra la plancia. Niente "show" a fine chiamata (lo screensaver
+# torna col timer del kiosk) e niente comando sull'autoaccensione (origin monitor: non suona,
+# quindi non passa dal sensore di chiamata). Consegna LOCALE: funziona anche col cloud spento.
+KIOSK_HIDE_MESSAGE = "kiosk_hide_screensaver"
+KIOSK_DEBOUNCE_SEC = 12  # anti-raffica: una sola sveglia per suonata (come il fuoriporta)
 
 # --- suonerie iOS (notifica critica) ---
 # Android: basta il suono per CANALE di notifica (Videocitofono/Fuoriporta), nessun codice.

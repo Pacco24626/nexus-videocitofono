@@ -52,6 +52,7 @@ from .const import (
     CONF_IOS_SOUND_CALL,
     CONF_IOS_SOUND_FLOOR,
     CONF_IOS_VOLUME,
+    CONF_KIOSK_TARGETS,
     CONF_MESSAGE,
     CONF_NOTIFY_TARGETS,
     CONF_RING_HOLD_SEC,
@@ -273,6 +274,17 @@ class NexusVideocitofonoOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_NOTIFY_TARGETS,
                     description={"suggested_value": cur.get(CONF_NOTIFY_TARGETS, [])},
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=notify_services,
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_KIOSK_TARGETS,
+                    description={"suggested_value": cur.get(CONF_KIOSK_TARGETS, [])},
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=notify_services,

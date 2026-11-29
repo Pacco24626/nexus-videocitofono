@@ -49,6 +49,7 @@
         "data": {
           "enable_notify": "Attiva le notifiche",
           "notify_targets": "Telefoni da avvisare",
+          "kiosk_targets": "Kiosk da svegliare dallo screensaver",
           "call_sensor": "Sensore «chiamata in arrivo»",
           "answer_button": "Pulsante Rispondi (opzionale)",
           "door_button": "Pulsante Apriporta",
@@ -67,6 +68,7 @@
         "data_description": {
           "ring_hold_sec": "La plancia automatica resta aperta almeno questi secondi dopo la suonata. Utile per i citofoni che segnalano la chiamata con un impulso breve (es. Dahua ~5 s): senza, sparirebbe subito. 0 = chiudi appena finisce la suonata. Predefinito 60.",
           "notify_targets": "Serve l'app Home Assistant sul telefono. Se non e' in elenco, digita il nome del servizio (es. mobile_app_iphone_di_mario).",
+          "kiosk_targets": "Solo per tablet/iPad a muro in modalita' kiosk della app Companion: alla suonata (targa e fuoriporta) ricevono un comando che toglie lo screensaver e mostra la plancia. Indipendente dalle notifiche normali (un tablet a muro di solito NON deve riceverle, ma deve svegliarsi). Consegna locale: funziona anche col cloud spento. Vuoto = nessun kiosk.",
           "answer_button": "Lascia vuoto se il tuo citofono non ha il «rispondi» a due vie.",
           "hangup_button": "Lascia vuoto se il tuo citofono non ha il «riaggancia».",
           "camera": "La telecamera del citofono: il video nella notifica e nella plancia automatica.",
