@@ -8,8 +8,12 @@
  */
 (function () {
   "use strict";
-  var VERSION = "0.3.3";
+  var VERSION = "0.3.4";
   var LS_KEY = "nexus_vdc_guardian"; // "1" = abilitato su questo dispositivo
+  // Avviso di cambio dell'interruttore: lo stesso interruttore sta anche nella plancia
+  // (vimar-videocitofono-card >= 0.3.7), che usa la stessa chiave e lo stesso evento. Cosi'
+  // scheda e plancia sulla stessa pagina restano allineate.
+  var EVT = "nexus-vdc-guardian-changed";
   if (window.__nexusVdcGuardian) return;
   window.__nexusVdcGuardian = true;
   try {
@@ -21,7 +25,10 @@
   } catch (e) {}
 
   function lsGet() { try { return localStorage.getItem(LS_KEY) === "1"; } catch (e) { return false; } }
-  function lsSet(v) { try { localStorage.setItem(LS_KEY, v ? "1" : "0"); } catch (e) {} }
+  function lsSet(v) {
+    try { localStorage.setItem(LS_KEY, v ? "1" : "0"); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent(EVT, { detail: { on: !!v } })); } catch (e) {}
+  }
   function getHass() { var el = document.querySelector("home-assistant"); return el && el.hass; }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -152,8 +159,25 @@
       "<div class='sw' id='sw'><span class='k'></span></div></div></ha-card>";
     var sw = this._r.getElementById("sw");
     function sync() { sw.className = "sw" + (lsGet() ? " on" : ""); }
+    this._sync = sync;
     sync();
     sw.onclick = function () { lsSet(!lsGet()); sync(); };
+    this._listen();
+  };
+  // Allineata a chi cambia l'interruttore altrove: la plancia sulla stessa pagina (evento)
+  // o un'altra scheda del browser sullo stesso indirizzo (storage).
+  GuardianCard.prototype._listen = function () {
+    if (this._ascolta || !this._sync) return;
+    this._ascolta = this._sync;
+    window.addEventListener(EVT, this._ascolta);
+    window.addEventListener("storage", this._ascolta);
+  };
+  GuardianCard.prototype.connectedCallback = function () { if (this._sync) { this._sync(); this._listen(); } };
+  GuardianCard.prototype.disconnectedCallback = function () {
+    if (!this._ascolta) return;
+    window.removeEventListener(EVT, this._ascolta);
+    window.removeEventListener("storage", this._ascolta);
+    this._ascolta = null;
   };
   GuardianCard.prototype.getCardSize = function () { return 1; };
   if (!customElements.get("nexus-videocitofono-guardian")) {

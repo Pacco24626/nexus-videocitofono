@@ -9,6 +9,7 @@ Tutto configurabile dal pannello Opzioni.
 """
 from __future__ import annotations
 
+from functools import partial
 import logging
 import os
 
@@ -21,6 +22,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.start import async_at_started
 
 from .const import (
     ADDON_UNIQUE_IDS,
@@ -44,6 +46,7 @@ from .const import (
     WS_CONFIG,
     uses_addon,
 )
+from .dashboard import async_ascolta_modifiche, async_assicura_dashboard
 from .notify_manager import NotifyManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,6 +84,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await _async_register_frontend(hass)
     _async_register_ws(hass)
+    # Dashboard «Videocitofono»: creata se manca, a HA avviato (lovelace pronto). Best-effort.
+    entry.async_on_unload(async_ascolta_modifiche(hass, entry))
+    entry.async_on_unload(async_at_started(hass, partial(_async_dashboard, entry)))
     if platforms:
         await hass.config_entries.async_forward_entry_setups(entry, platforms)
     return True
@@ -98,6 +104,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if manager is not None:
         manager.async_stop()
     return True
+
+
+async def _async_dashboard(entry: ConfigEntry, hass: HomeAssistant) -> None:
+    """Crea o verifica la dashboard della plancia: un errore qui non deve fermare niente."""
+    try:
+        await async_assicura_dashboard(hass, entry)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Nexus Videocitofono: controllo della dashboard non riuscito: %s", err)
 
 
 async def _async_sync_addon_timeout(hass: HomeAssistant, entry: ConfigEntry) -> None:

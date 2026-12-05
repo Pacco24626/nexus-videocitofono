@@ -84,5 +84,15 @@
     "error": {
       "vto_auth": "Cannot reach the VTO or the admin credentials are wrong. Check IP, user and password."
     }
+  },
+  "issues": {
+    "dashboard_manuale": {
+      "title": "Create the intercom dashboard manually",
+      "description": "Nexus Videocitofono could not create the dashboard `{url}`: this Home Assistant version does not allow integrations to do it, or the creation was refused (the reason is in the log). Create it from Settings -> Dashboards -> Add dashboard, with path `{url}`, and add a view with path `{vista}` containing the intercom panel (`custom:vimar-videocitofono-card`) and, below it, the `custom:nexus-videocitofono-guardian` card, the switch that enables the automatic panel on each device."
+    },
+    "dashboard_senza_interruttore": {
+      "title": "The intercom dashboard has no device switch",
+      "description": "The dashboard `{url}`, chosen as the intercom panel, contains neither the panel (`custom:vimar-videocitofono-card`) nor the `custom:nexus-videocitofono-guardian` card. Without one of them no device can enable the automatic panel when someone rings. Add one to the dashboard: the warning goes away by itself when you save it. The integration never changes existing dashboards."
+    }
   }
 }

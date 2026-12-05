@@ -51,6 +51,32 @@ collegata a questo impianto: è lei a creare il servizio `notify.mobile_app_…`
 | Plancia da aprire al tocco | Es. `/videocitofono-vimar/citofono` |
 | Titolo / Testo | Il testo della notifica |
 
+## Dashboard «Videocitofono» (dalla 0.3.12)
+
+Dopo il primo salvataggio del pannello **Configura**, se al percorso della **plancia** (per
+esempio `/videocitofono-vimar/citofono`) non c'è ancora niente, l'integrazione crea da sola
+la dashboard **Videocitofono**: una vista con, una sopra l'altra, la plancia
+(`custom:vimar-videocitofono-card`) e la scheda **«Apri il videocitofono su questo
+dispositivo»**.
+
+- La crea **una sola volta** per percorso: se la cancelli non riappare.
+- **Non modifica mai** una dashboard che esiste già, compresa la Panoramica (`/lovelace/…`).
+  Se quella scelta come plancia non contiene né la plancia né la scheda dell'interruttore, lo
+  segnala in **Impostazioni → Riparazioni**; l'avviso sparisce da solo quando aggiungi una
+  delle due e salvi.
+- Home Assistant crea dashboard solo con un trattino nel percorso: con un percorso di una
+  parola sola (per esempio `/citofono/…`) che non esiste, non crea niente e lo scrive nel log.
+- Se una versione futura di Home Assistant non permettesse più di crearla, non scrive niente e
+  in **Riparazioni** spiega come crearla a mano.
+- La plancia nella dashboard creata porta `integrazione: true`: prende le entità da
+  **Configura**, quindi se le cambi la dashboard non va ritoccata (card 0.3.7 o successiva).
+- La plancia viene dalla card *Videocitofono Vimar*: se non è ancora installata, la dashboard
+  mostra un errore finché non la installi.
+
+L'interruttore «su questo dispositivo» vale per il singolo dispositivo e indirizzo. Dalla card
+0.3.7 c'è anche **dentro la plancia**: l'icona del telefono nell'angolo in alto apre la riga
+con l'interruttore. Verde = la plancia compare da sola su questo dispositivo quando suonano.
+
 ## Licenza / stato
 
 Prodotto Nexus-T. Versione 0.1.0 — funzione A (notifica). B (plancia automatica) e

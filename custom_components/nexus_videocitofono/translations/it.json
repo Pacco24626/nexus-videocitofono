@@ -84,5 +84,15 @@
     "error": {
       "vto_auth": "Non riesco a raggiungere il VTO o le credenziali admin non sono corrette. Controlla IP, utente e password."
     }
+  },
+  "issues": {
+    "dashboard_manuale": {
+      "title": "Crea a mano la dashboard del videocitofono",
+      "description": "Nexus Videocitofono non e' riuscito a creare la dashboard `{url}`: questa versione di Home Assistant non lo permette alle integrazioni, oppure la creazione e' stata rifiutata (il motivo e' nel log). Creala da Impostazioni -> Plance -> Aggiungi plancia, con percorso `{url}`, e aggiungi una vista di percorso `{vista}` con la plancia (`custom:vimar-videocitofono-card`) e sotto la scheda `custom:nexus-videocitofono-guardian`, l'interruttore che abilita la plancia automatica su ogni dispositivo."
+    },
+    "dashboard_senza_interruttore": {
+      "title": "Nella plancia del videocitofono manca l'interruttore",
+      "description": "La dashboard `{url}`, scelta come plancia del videocitofono, non contiene ne' la plancia (`custom:vimar-videocitofono-card`) ne' la scheda `custom:nexus-videocitofono-guardian`. Senza una delle due nessun dispositivo puo' attivare la plancia automatica quando suonano. Aggiungine una alla dashboard: l'avviso sparisce da solo quando la salvi. L'integrazione non modifica le dashboard esistenti."
+    }
   }
 }
