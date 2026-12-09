@@ -110,6 +110,29 @@ L'interruttore «su questo dispositivo» vale per il singolo dispositivo e indir
 0.3.7 c'è anche **dentro la plancia**: l'icona del telefono nell'angolo in alto apre la riga
 con l'interruttore. Verde = la plancia compare da sola su questo dispositivo quando suonano.
 
+## WebRTC e microfono dopo un riavvio di Home Assistant (dalla 0.3.13)
+
+Da Home Assistant 2025.12, dopo un riavvio la telecamera **Videocitofono** può restare senza
+WebRTC, mentre altre telecamere, per esempio quelle RTSP, possono andare: niente microfono, e la
+finestra della telecamera prova il solo HLS, che con questa sorgente non funziona. L'integrazione
+go2rtc di Home Assistant legge **una volta sola**, quando la sua voce si avvia, l'elenco dei tipi
+di sorgente che il server go2rtc sa aprire, e può leggerlo mentre il server li sta ancora
+registrando: nell'elenco c'è già l'RTSP ma non ancora il `webrtc:` del videocitofono. È un
+difetto di Home Assistant, segnalato in
+[home-assistant/core#196147](https://github.com/home-assistant/core/issues/196147).
+
+Dalla 0.3.13 l'integrazione se ne accorge da sola: se la telecamera è senza WebRTC, fa rileggere
+l'elenco al go2rtc e la rimette a posto. Controlla pochi secondi dopo l'avvio, a fine avvio di Home
+Assistant e poi ogni 5 minuti, senza fare niente se è tutto a posto. Quando ripara lo scrive nel
+log, con i tipi di sorgente che mancavano. Non serve riavviare Home Assistant; una pagina che
+mostrava già la telecamera prima della riparazione passa al WebRTC quando la riapri.
+
+Sempre dalla 0.3.13 la telecamera non apre più un flusso HLS. ffmpeg non sa leggere la sorgente
+`webrtc:`: fino alla 0.3.12 il tentativo si ripeteva all'infinito e lasciava la telecamera «non
+disponibile» fino al riavvio. Ora la finestra della telecamera passa subito al WebRTC. A ogni
+apertura il registro di Home Assistant può mostrare una riga «Error requesting stream» con il nome
+della telecamera: è la richiesta HLS rifiutata, non un guasto.
+
 ## Licenza / stato
 
 Prodotto Nexus-T. Versione 0.1.0 — funzione A (notifica). B (plancia automatica) e
