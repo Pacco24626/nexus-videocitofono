@@ -7,7 +7,7 @@ riconfigurabili dal pannello Opzioni.
 """
 
 DOMAIN = "nexus_videocitofono"
-VERSION = "0.3.12"
+VERSION = "0.3.13"
 
 # --- chiavi di configurazione (opzioni) ---
 CONF_BRAND = "brand"  # marca scelta: guida i default del pannello Configura
@@ -118,6 +118,19 @@ FLOOR_NOTIFY_TAG = "vimar_vdc_floor"
 DEFAULT_FLOOR_TITLE = "\U0001F6AA Fuoriporta"
 DEFAULT_FLOOR_MESSAGE = "Qualcuno sta suonando alla porta di casa."
 FLOOR_DEBOUNCE_SEC = 12
+
+# Riquadro del fuoriporta (guardiano): alla suonata del fuoriporta, sui dispositivi abilitati,
+# compare il video di una telecamera scelta dal cliente (come la plancia della targa, ma senza
+# Rispondi ne' Autoaccensione). Vuota = nessun riquadro, resta la sola notifica. Ha senso solo
+# dove c'e' l'EVENT "Fuoriporta" (ponte/add-on con il plugin Vimar).
+CONF_FLOOR_CAMERA = "floor_camera"
+# Apriporta mostrato nel riquadro del fuoriporta (porta di casa: serratura, rele', script...).
+# Vuoto = nessun tasto. Si "preme" col servizio giusto per il dominio, come gli altri.
+CONF_FLOOR_DOOR = "floor_door"
+# Dopo quanti secondi il riquadro del fuoriporta si chiude da solo (una nuova suonata fa
+# ripartire il conto).
+CONF_FLOOR_TIMEOUT = "floor_timeout_s"
+DEFAULT_FLOOR_TIMEOUT = 60
 
 # --- sveglia kiosk (tablet/iPad a muro) dallo screensaver all'inizio della suonata ---
 # All'inizio della suonata alla TARGA (e del fuoriporta) si manda ai dispositivi kiosk il solo

@@ -5,10 +5,13 @@
  * sopra qualunque pagina (come il tastierino allarme in preallarme) e la chiude a
  * fine chiamata. Definisce anche la card "nexus-videocitofono-guardian" =
  * l'interruttore per-dispositivo (ricordato in localStorage, per-origine).
+ * Dalla 0.3.5: se nell'integrazione c'e' una telecamera per il fuoriporta, alla suonata del
+ * fuoriporta apre un riquadro col suo video (Chiudi, Apriporta se impostato, chiusura a tempo).
+ * La targa ha sempre la precedenza sul fuoriporta.
  */
 (function () {
   "use strict";
-  var VERSION = "0.3.4";
+  var VERSION = "0.3.5";
   var LS_KEY = "nexus_vdc_guardian"; // "1" = abilitato su questo dispositivo
   // Avviso di cambio dell'interruttore: lo stesso interruttore sta anche nella plancia
   // (vimar-videocitofono-card >= 0.3.7), che usa la stessa chiave e lo stesso evento. Cosi'
@@ -48,12 +51,41 @@
     var s = PRESS[ent.split(".")[0]];
     if (s) try { hass.callService(s[0], s[1], { entity_id: ent }); } catch (e) {}
   }
+  // Vista di HA di un'entita' (more-info). <home-assistant> ascolta "hass-more-info" solo su se
+  // stesso: mandato da un elemento fuori (l'overlay sta in document.body) non arriva. true se
+  // c'era a riceverlo.
+  function openMoreInfo(entityId) {
+    var ha = document.querySelector("home-assistant");
+    if (!ha || !entityId) return false;
+    ha.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: entityId }, bubbles: true, composed: true }));
+    moreInfoEnt = entityId;
+    return true;
+  }
+  // Chiude la vista di HA aperta DAL GUARDIANO, se mostra ancora quella entita'. Il dialogo di HA
+  // e' nel top layer: lasciato aperto coprirebbe la plancia nuova (inerte sotto di lui) e alla
+  // fine della chiamata continuerebbe a dare l'audio della porta. Una vista che l'utente ha
+  // aperto per conto suo, su un'altra entita', non si tocca.
+  function closeOurMoreInfo() {
+    var ent = moreInfoEnt;
+    moreInfoEnt = null;
+    if (!ent) return;
+    var ha = document.querySelector("home-assistant");
+    var d = ha && ha.shadowRoot && ha.shadowRoot.querySelector("ha-more-info-dialog");
+    if (!d) return;
+    if (d._entityId !== undefined && d._entityId !== ent) return;
+    try {
+      if (typeof d.closeDialog === "function") d.closeDialog();
+      else d.dispatchEvent(new CustomEvent("close-dialog"));
+    } catch (e) {}
+  }
 
   // Player WebRTC incorporato: una RTCPeerConnection NOSTRA + l'API WS di HA
   // (camera/webrtc/offer). Gli elementi ha-camera-stream/ha-web-rtc-player non si
   // cablano in un overlay; questo invece riproduce una qualsiasi camera entity
   // (Dahua grezza oggi, lo stream go2rtc dell'add-on domani). Restituisce {stop()}.
-  function startWebRTC(hass, entityId, videoEl, onFail) {
+  // listenOnly: audio solo in ricezione (riquadro del fuoriporta: nessuno parla, e una
+  // telecamera qualunque non ha il canale di ritorno).
+  function startWebRTC(hass, entityId, videoEl, onFail, listenOnly) {
     var H = { stopped: false, pc: null, unsub: null, sid: null, candQ: [], micStream: null, audioSender: null };
     var pc;
     try { pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] }); }
@@ -65,7 +97,7 @@
     // Audio SENDRECV: riceve l'audio della targa E puo' inviare il microfono (backchannel del
     // go2rtc dell'add-on). Senza mic agganciato invia silenzio -> la sola ricezione resta come
     // prima. Due vie NON ancora provato (browser->go2rtc HA->add-on->VTO): validare alla targa.
-    var atx = pc.addTransceiver("audio", { direction: "sendrecv" });
+    var atx = pc.addTransceiver("audio", { direction: listenOnly ? "recvonly" : "sendrecv" });
     H.audioSender = atx.sender;
     pc.ontrack = function (e) {
       try { stream.addTrack(e.track); } catch (x) {}
@@ -197,6 +229,8 @@
     ".plancia{background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2933);border-radius:18px;padding:16px;width:100%;max-width:460px;box-shadow:0 18px 50px rgba(0,0,0,.5);font-family:var(--paper-font-body1_-_font-family,inherit)}" +
     ".hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}" +
     ".ttl{font-size:18px;font-weight:600}" +
+    ".ttlbox{display:flex;flex-direction:column;min-width:0}" +
+    ".sub{font-size:12px;color:var(--secondary-text-color,#6B7785);margin-top:2px}" +
     ".x{border:0;background:var(--secondary-background-color,#eee);width:34px;height:34px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--primary-text-color)}" +
     ".video{position:relative;background:#141414;border-radius:14px;aspect-ratio:16/10;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#8A8A8A;cursor:pointer}" +
     ".video img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}" +
@@ -223,6 +257,36 @@
 
   var cfg = null, host = null, sr = null, dismissed = false, shownAt = 0, rtc = null, audioOn = false, micActive = false, micMuted = false;
   var guardConnecting = false, lastPreview = true, rang = false;
+  // Cosa mostra l'overlay aperto: "call" (plancia della targa) o "floor" (riquadro del fuoriporta).
+  var mode = null;
+  // Fuoriporta. floorTs = stato dell'EVENT (ora della suonata) gia' considerato: ogni valore
+  // nuovo e' una suonata. floorCloseAt = quando il riquadro si chiude da solo (orologio locale).
+  // floorPrevMs = ora (di HA) dell'ultima suonata accettata; floorUserClosed = chiuso a mano:
+  // una suonata entro FLOOR_BOUNCE_MS dalla precedente non lo riapre (rimbalzi/doppi invii,
+  // come il debounce della notifica). skewMs = orologio di questo dispositivo meno quello di HA.
+  var floorTs = null, floorCloseAt = 0, floorPrevMs = 0, floorUserClosed = false, skewMs = 0;
+  // Ripiego senza video dal vivo: istantanee in catena (la successiva parte 2 s dopo che la
+  // precedente e' arrivata o e' fallita). snapToken != null = ripiego in corso.
+  var snapToken = null, snapTimer = null;
+  var playerToken = null; // player del riquadro in corso (vedi startPlayer)
+  var floorNote = "", floorNoteUntil = 0; // esito dell'apriporta, al posto del conto per 4 s
+  var hiddenAt = 0; // quando la pagina e' andata in background (per riavviare il video al ritorno)
+  var audioPaused = false; // altoparlante della plancia spento finche' e' aperta la vista di HA
+  var moreInfoEnt = null; // entita' della vista di HA aperta dal guardiano (null = nessuna)
+  // Configurazione riletta da sola (ogni 5 minuti, al ritorno in primo piano, alla riconnessione e
+  // se l'orologio salta): cosi' un kiosk sempre aperto vede le opzioni nuove e lo scarto giusto.
+  var cfgBusy = false, cfgAt = 0, skewStale = false, connSeen = null, lastWall = 0, lastPerf = 0;
+  var FLOOR_BOUNCE_MS = 12000;
+  var FLOOR_MIN_LEFT_MS = 3000; // meno di cosi' rimasto: non vale la pena aprirlo
+  var FLOOR_FIRST_FRAME_MS = 10000; // senza un fotogramma entro questo tempo: istantanee
+  var CFG_REFRESH_MS = 300000;
+  function perfNow() { try { return performance.now(); } catch (e) { return Date.now(); } }
+
+  // Telecamera dell'overlay aperto (targa o fuoriporta).
+  function activeCam() {
+    if (!cfg) return null;
+    return mode === "floor" ? (cfg.floor_camera || null) : (cfg.camera || null);
+  }
 
   // Origine della chiamata attiva, dall'attributo stabile `origin` del sensore Stato
   // ("incoming" = squillo entrante, "monitor" = autoaccensione). null se l'add-on non lo espone
@@ -257,19 +321,108 @@
   function startPlayer(hass) {
     if (rtc) return;
     var v = liveVid();
-    if (!v || !cfg || !cfg.camera) return;
+    var cam = activeCam();
+    if (!v || !cam) return;
+    if (mode === "floor") {
+      // Telecamera qualunque: audio solo in ricezione; "collegamento in corso" sopra l'istantanea
+      // finche' non arriva il primo fotogramma. Se il video dal vivo non parte (camera senza
+      // stream, WebRTC rifiutato, nessun fotogramma entro 10 s) restano le istantanee.
+      guardConnecting = true;
+      renderConnecting();
+      // Il gettone scarta i fallimenti tardivi di un player gia' chiuso (overlay successivo).
+      var token = {};
+      playerToken = token;
+      rtc = startWebRTC(hass, cam, v, function () { if (playerToken === token) startSnapshots(); }, true);
+      setTimeout(function () {
+        var lv = liveVid();
+        if (playerToken === token && mode === "floor" && lv && !(lv.videoWidth > 0)) startSnapshots();
+      }, FLOOR_FIRST_FRAME_MS);
+      return;
+    }
     guardConnecting = !previewAvail(hass);
     renderConnecting();
-    rtc = startWebRTC(hass, cfg.camera, v, null);
+    rtc = startWebRTC(hass, cam, v, null);
   }
   function stopPlayer() {
+    playerToken = null;
     if (rtc) { try { rtc.stop(); } catch (e) {} rtc = null; }
     guardConnecting = false; renderConnecting();
   }
   // Player voluto quando l'overlay e' aperto E (anteprima presente, oppure in conversazione).
+  // Il riquadro del fuoriporta lo vuole sempre.
   function syncPlayer(hass) {
     if (!host) return;
-    if (previewAvail(hass) || convActive(hass)) startPlayer(hass); else stopPlayer();
+    if (mode === "floor" || previewAvail(hass) || convActive(hass)) startPlayer(hass); else stopPlayer();
+  }
+  // Ripiego del fuoriporta: niente video dal vivo -> istantanee della telecamera, in catena.
+  // Ognuna si carica a parte (new Image) e sostituisce quella a schermo solo quando e' arrivata:
+  // una camera lenta (istantanea da ffmpeg in 2-4 s) non resta mai a schermo nero, e non si
+  // accumulano richieste. Una che non arriva in 10 s si abbandona e si passa alla successiva.
+  function startSnapshots() {
+    if (snapToken || mode !== "floor" || !sr) return;
+    guardConnecting = false;
+    renderConnecting();
+    var v = liveVid();
+    if (v) v.classList.remove("nxon");
+    var tok = {};
+    snapToken = tok;
+    var next = function () { if (snapToken === tok) snapTimer = setTimeout(load, 2000); };
+    var load = function () {
+      snapTimer = null;
+      if (snapToken !== tok) return;
+      var hass = getHass();
+      var cam = activeCam();
+      var st = hass && cam && hass.states[cam];
+      var pic = st && st.attributes && st.attributes.entity_picture;
+      if (!pic) { next(); return; }
+      var url = pic + (pic.indexOf("?") >= 0 ? "&" : "?") + "_nx=" + Date.now();
+      var im = new Image();
+      var done = false;
+      var watch = setTimeout(function () { settle(false); }, 10000);
+      var settle = function (ok) {
+        if (done) return;
+        done = true;
+        clearTimeout(watch);
+        im.onload = im.onerror = null;
+        if (snapToken !== tok) return;
+        if (ok) showSnapshot(im);
+        next();
+      };
+      im.onload = function () { settle(true); };
+      im.onerror = function () { settle(false); };
+      im.src = url;
+    };
+    load();
+  }
+  // Mette a schermo l'istantanea gia' caricata al posto del poster (o la aggiunge se mancava).
+  function showSnapshot(im) {
+    var box = sr && sr.getElementById("video");
+    if (!box) return;
+    var old = sr.getElementById("img");
+    im.id = "img";
+    if (old) old.parentNode.replaceChild(im, old);
+    else box.insertBefore(im, sr.getElementById("live"));
+  }
+  function stopSnapshots() {
+    snapToken = null;
+    if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+  }
+  // Il video del riquadro e' morto (pagina sospesa, rete persa, ripiego in corso)? Allora alla
+  // prossima occasione (nuova suonata o ritorno in primo piano) si riprova il dal vivo.
+  function floorPlayerBad() {
+    if (snapToken) return true;
+    var pc = rtc && rtc.pc;
+    if (!pc) return !rtc;
+    var bad = ["disconnected", "failed", "closed"];
+    return bad.indexOf(pc.iceConnectionState) >= 0 || bad.indexOf(pc.connectionState) >= 0;
+  }
+  function restartFloorPlayer(hass) {
+    if (!host || mode !== "floor") return;
+    stopSnapshots();
+    var v = liveVid();
+    if (v) v.classList.remove("nxon");
+    stopPlayer();
+    startPlayer(hass);
   }
 
   // Audio della targa nell'overlay: il <video> parte muto (l'autoplay muto non viene
@@ -324,14 +477,38 @@
     return h * 1000;
   }
 
-  function ensureCfg(hass) {
-    if (cfg) return;
-    if (ensureCfg._busy) return;
-    ensureCfg._busy = true;
+  // Legge (o rilegge) la configurazione. Non rimette mai cfg a null: una rilettura che va male
+  // lascia quella di prima. Ricalcola lo scarto d'orologio a ogni lettura riuscita.
+  function fetchCfg(hass) {
+    if (cfgBusy) return;
+    cfgBusy = true;
+    var t0 = Date.now();
+    var fine = function () { cfgBusy = false; cfgAt = perfNow(); skewStale = false; };
     hass.connection.sendMessagePromise({ type: "nexus_videocitofono/config" }).then(
-      function (r) { cfg = r || {}; ensureCfg._busy = false; },
-      function () { ensureCfg._busy = false; }
+      function (r) {
+        // Scarto d'orologio: ora locale a meta' del giro meno l'ora di HA della risposta.
+        var srv = r && r.now ? Date.parse(r.now) : NaN;
+        if (!isNaN(srv)) skewMs = Math.round((t0 + Date.now()) / 2 - srv);
+        if (r) cfg = r; else if (!cfg) cfg = {};
+        fine();
+      },
+      function () { fine(); }
     );
+  }
+  function ensureCfg(hass) { if (!cfg) fetchCfg(hass); }
+  // Rilettura quando serve: ogni 5 minuti, se l'orologio di questo dispositivo e' saltato o la
+  // pagina e' stata sospesa (tempo di parete e tempo trascorso non tornano), alla riconnessione
+  // a HA (riavvio di HA compreso) e al ritorno in primo piano (skewStale messo dal listener).
+  function maybeRefreshCfg(hass) {
+    var w = Date.now(), p = perfNow();
+    if (lastPerf && Math.abs((w - lastWall) - (p - lastPerf)) > 2000) skewStale = true;
+    lastWall = w; lastPerf = p;
+    var c = hass.connection;
+    if (c && c !== connSeen && typeof c.addEventListener === "function") {
+      connSeen = c;
+      try { c.addEventListener("ready", function () { skewStale = true; }); } catch (e) {}
+    }
+    if (skewStale || p - cfgAt > CFG_REFRESH_MS) fetchCfg(hass);
   }
 
   function callIsOn(hass) {
@@ -356,7 +533,9 @@
       '<video id="live" autoplay playsinline muted></video>' +
       '<div class="conn" id="conn"><span class="dot"></span>collegamento in corso…</div>' +
       '<div class="spk" id="spk"><ha-icon icon="mdi:volume-off"></ha-icon></div>' +
-      '<div class="mic" id="mic"><ha-icon icon="mdi:microphone"></ha-icon><span id="mictxt">microfono acceso</span></div></div>';
+      // Microfono solo dove si puo' rispondere (targa): il fuoriporta non ha Rispondi.
+      (c.answer ? '<div class="mic" id="mic"><ha-icon icon="mdi:microphone"></ha-icon><span id="mictxt">microfono acceso</span></div>' : "") +
+      '</div>';
   }
 
   function overlayHTML(hass, c) {
@@ -364,6 +543,7 @@
     if (c.answer) cmds.push(["answer", "#2E9E6B", "mdi:phone", "Rispondi"]);
     if (c.door) cmds.push(["door", "#E39B32", "mdi:door-open", "Apriporta"]);
     if (c.hangup) cmds.push(["hangup", "#DE4A51", "mdi:phone-hangup", "Riaggancia"]);
+    if (c.closeBtn) cmds.push(["chiudi", "#6B7785", "mdi:close", "Chiudi"]);
     var buttons = cmds.map(function (x) {
       return '<button class="cmd" id="' + x[0] + '"><span class="cer" style="background:' + x[1] + '">' +
         '<ha-icon icon="' + x[2] + '"></ha-icon></span><span>' + x[3] + '</span></button>';
@@ -373,34 +553,69 @@
       : "";
     return "<style>" + OVERLAY_CSS + "</style>" +
       '<div class="bd" id="bd"><div class="plancia">' +
-      '<div class="hdr"><span class="ttl">' + esc(c.title || "Videocitofono") + '</span>' +
+      '<div class="hdr"><div class="ttlbox"><span class="ttl">' + esc(c.title || "Videocitofono") + '</span>' +
+      (c.sub ? '<span class="sub" id="sub"></span>' : "") + '</div>' +
       '<button class="x" id="close"><ha-icon icon="mdi:close"></ha-icon></button></div>' +
       videoHTML(hass, c) + cmdsBox + "</div></div>";
   }
 
-  function show(hass) {
+  // Contenuto del riquadro del fuoriporta: telecamera e apriporta suoi, niente Rispondi ne'
+  // Riaggancia, tasto Chiudi e conto alla rovescia sotto il titolo (col messaggio, se c'e').
+  function floorView(hass) {
     var c = cfg || {};
+    var s = c.floor_ring && hass.states[c.floor_ring];
+    var msg = s && s.attributes && s.attributes.msg ? String(s.attributes.msg).trim() : "";
+    return {
+      title: (c.floor_title || "Fuoriporta") + (msg ? ": " + msg : ""),
+      camera: c.floor_camera || null,
+      door: c.floor_door || null,
+      closeBtn: true,
+      sub: true
+    };
+  }
+
+  function show(hass, kind) {
+    closeOurMoreInfo(); // la plancia nuova non deve finire sotto una vista aperta prima
+    mode = kind === "floor" ? "floor" : "call";
+    var c = mode === "floor" ? floorView(hass) : (cfg || {});
     host = document.createElement("div");
     host.id = "nexus-vdc-overlay";
     host.style.cssText = "position:fixed;inset:0;z-index:2147483000;";
     sr = host.attachShadow({ mode: "open" });
     sr.innerHTML = overlayHTML(hass, c);
     document.body.appendChild(host);
-    audioOn = false; micActive = false; micMuted = false; // ogni overlay nuovo parte muto, mic spento
+    audioOn = false; micActive = false; micMuted = false; audioPaused = false; // ogni overlay nuovo parte muto, mic spento
     var $ = function (id) { return sr && sr.getElementById(id); };
     if ($("bd")) $("bd").addEventListener("click", function (e) { if (e.target === $("bd")) userDismiss(); });
     if ($("close")) $("close").onclick = userDismiss;
     // Rispondi = gesto utente -> smuto l'audio; bloccato se gia' "in conversazione"
     // (due dispositivi che rispondono riavviano il relay audio dell'add-on).
     if (c.answer && $("answer")) $("answer").onclick = function () { if (convActive(hass)) return; activate(hass, c.answer); setOverlayAudio(true); startOverlayMic(); };
-    if (c.door && $("door")) $("door").onclick = function () { activate(hass, c.door); };
+    if (c.door && $("door")) $("door").onclick = mode === "floor"
+      ? function () { floorDoor(hass, c.door); }
+      : function () { activate(hass, c.door); };
     if (c.hangup && $("hangup")) $("hangup").onclick = function () { activate(hass, c.hangup); userDismiss(); };
-    if (c.camera && $("video")) $("video").onclick = function () {
-      host.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: c.camera }, bubbles: true, composed: true }));
-    };
+    if ($("chiudi")) $("chiudi").onclick = userDismiss;
+    // Tocco sul video: la vista della telecamera di HA (more-info). L'evento va mandato a
+    // <home-assistant>, che lo ascolta solo su se stesso: l'overlay sta fuori, in document.body.
+    if (c.camera && $("video")) $("video").onclick = mode === "floor"
+      // Fuoriporta: il riquadro si chiude e resta la vista di HA.
+      ? function () {
+        var cam = c.camera;
+        userDismiss();
+        openMoreInfo(cam);
+      }
+      // Targa: la plancia resta sotto coi suoi tasti (il dialogo di HA e' nel top layer, sopra
+      // qualunque z-index). Il dialogo ha l'audio acceso: se la plancia aveva l'altoparlante
+      // acceso lo spengo finche' il dialogo e' aperto (niente voce doppia), poi lo riaccendo.
+      : function () {
+        if (audioOn) { setOverlayAudio(false); audioPaused = true; }
+        if (!openMoreInfo(c.camera)) { if (audioPaused) { audioPaused = false; setOverlayAudio(true); } }
+      };
     // Tasto altoparlante: smuta/muta senza rispondere; stopPropagation per non aprire
     // la vista nativa (click sul .video). Still mancante (camera intercom): lo nascondo.
-    if ($("spk")) $("spk").onclick = function (e) { e.stopPropagation(); setOverlayAudio(!audioOn); };
+    // Una scelta a mano vale piu' del ripristino alla chiusura della vista di HA.
+    if ($("spk")) $("spk").onclick = function (e) { e.stopPropagation(); audioPaused = false; setOverlayAudio(!audioOn); };
     if ($("mic")) $("mic").onclick = function (e) { e.stopPropagation(); setOverlayMicMuted(!micMuted); };
     var img0 = $("img");
     if (img0) img0.onerror = function () { img0.style.display = "none"; };
@@ -411,6 +626,12 @@
     var vid = c.camera && $("live");
     if (vid) {
       var reveal = function () {
+        if (mode === "floor") {
+          // Fuoriporta: il video copre l'istantanea solo a fotogrammi arrivati (anche se nel
+          // frattempo erano partite le istantanee: il dal vivo, se arriva, vince).
+          if (vid.videoWidth > 0) { stopSnapshots(); vid.classList.add("nxon"); guardConnecting = false; renderConnecting(); }
+          return;
+        }
         if (previewAvail(hass)) { vid.classList.add("nxon"); }
         else if (vid.videoWidth > 0) { vid.classList.add("nxon"); guardConnecting = false; renderConnecting(); }
       };
@@ -421,19 +642,32 @@
   }
 
   function refreshVideo(hass) {
-    if (!sr || !cfg || !cfg.camera) return;
+    var camId = activeCam();
+    if (!sr || !camId || snapToken) return; // con le istantanee ci pensa startSnapshots
     var img = sr.getElementById("img");
-    var cam = hass.states[cfg.camera];
+    var cam = hass.states[camId];
     var pic = cam && cam.attributes && cam.attributes.entity_picture;
     if (img && pic && img.getAttribute("src") !== pic) img.setAttribute("src", pic);
   }
 
   function close() {
+    // La vista di HA aperta dalla plancia della targa finisce con la chiamata. Quella aperta dal
+    // riquadro del fuoriporta resta all'utente (il riquadro si e' chiuso apposta per lei).
+    if (mode === "call") closeOurMoreInfo();
+    stopSnapshots();
+    playerToken = null;
     if (rtc) { try { rtc.stop(); } catch (e) {} rtc = null; }
     if (host) { host.remove(); host = null; sr = null; }
     audioOn = false; guardConnecting = false; micActive = false; micMuted = false;
+    audioPaused = false;
+    mode = null;
   }
-  function userDismiss() { dismissed = true; close(); } // chiusura utente: non riaprire finche' squilla
+  // Chiusura utente. Targa: non riaprire finche' squilla. Fuoriporta: un rimbalzo o un doppio
+  // invio subito dopo non lo riapre (vedi floorTick).
+  function userDismiss() {
+    if (mode === "floor") floorUserClosed = true; else dismissed = true;
+    close();
+  }
 
   // Con l'add-on: il sensore STATO comanda. Torna true (in corso) / false (a riposo)
   // / null (sconosciuto -> usa il fallback sul sensore di chiamata). Serve perche' con
@@ -446,15 +680,124 @@
     return s.state !== "a riposo";
   }
 
+  // ====================== fuoriporta ======================
+  // Ora della suonata = stato dell'EVENT "Fuoriporta" (timestamp ISO del fire). null se non c'e'
+  // il fuoriporta, se l'entita' non e' disponibile o se l'evento non e' una suonata.
+  function floorStamp(hass) {
+    if (!cfg || !cfg.floor_ring) return null;
+    var s = hass.states[cfg.floor_ring];
+    if (!s || !s.state || s.state === "unknown" || s.state === "unavailable") return null;
+    var et = s.attributes ? s.attributes.event_type : undefined;
+    if (et && et !== "ring") return null;
+    return s.state;
+  }
+  // Segna come gia' considerata la suonata attuale (non aprira' il riquadro piu' tardi).
+  function floorSeen(hass) { var ts = floorStamp(hass); if (ts) floorTs = ts; }
+  function floorMs() {
+    var t = (cfg && typeof cfg.floor_timeout_s === "number") ? cfg.floor_timeout_s : 60;
+    return Math.max(1, t) * 1000;
+  }
+  function renderFloorLeft(now) {
+    var el = sr && sr.getElementById("sub");
+    if (!el) return;
+    if (floorNote && now < floorNoteUntil) { el.textContent = floorNote; return; }
+    var left = Math.max(0, Math.ceil((floorCloseAt - now) / 1000));
+    el.textContent = "si chiude tra " + left + " s";
+  }
+  // Apriporta del fuoriporta: stessa mappatura per dominio degli altri tasti, ma con l'esito
+  // scritto sotto il titolo (la porta di casa: chi preme deve sapere se il comando e' partito).
+  function floorDoor(hass, ent) {
+    var s = PRESS[String(ent).split(".")[0]];
+    if (!s) return;
+    var nota = function (t) { floorNote = t; floorNoteUntil = Date.now() + 4000; renderFloorLeft(Date.now()); };
+    var p;
+    try { p = hass.callService(s[0], s[1], { entity_id: ent }); } catch (e) { p = Promise.reject(e); }
+    nota("apriporta…");
+    Promise.resolve(p).then(
+      function () { nota("apriporta inviato"); },
+      function () { nota("apriporta non riuscito"); }
+    );
+  }
+  // La pagina aperta e' la plancia della notifica (dove porta il tocco sulla notifica)?
+  function onNotifyDashboard() {
+    var u = cfg && cfg.notify_url;
+    if (!u || typeof u !== "string") return false;
+    u = u.split("?")[0].split("#")[0].replace(/\/+$/, "");
+    if (!u || u.charAt(0) !== "/") return false;
+    var p = String(location.pathname || "").replace(/\/+$/, "");
+    return p === u || p.indexOf(u + "/") === 0;
+  }
+  function floorTick(hass, now) {
+    var shown = !!host && mode === "floor";
+    if (!cfg.floor_ring || !cfg.floor_camera) { if (shown) close(); return; }
+    var ts = floorStamp(hass);
+    var fresh = !!ts && ts !== floorTs;
+    // Scarto d'orologio in rilettura (orologio saltato, ritorno in primo piano, riconnessione):
+    // una suonata nuova si giudica al giro dopo, con lo scarto aggiornato.
+    if (fresh && (skewStale || cfgBusy)) fresh = false;
+    var ok = false, left = 0, bounce = false;
+    if (fresh) {
+      floorTs = ts;
+      var tsMs = Date.parse(ts);
+      if (!isNaN(tsMs)) {
+        // Eta' della suonata con l'orologio di HA (corretto dello scarto): aprendo l'app dalla
+        // notifica il riquadro compare per il tempo che resta; una suonata vecchia non apre.
+        var age = Math.max(0, (now - skewMs) - tsMs);
+        left = floorMs() - age;
+        ok = left >= FLOOR_MIN_LEFT_MS;
+        // Rimbalzo come il debounce della notifica: rispetto all'ultima suonata NON rimbalzo.
+        bounce = !!floorPrevMs && (tsMs - floorPrevMs) >= 0 && (tsMs - floorPrevMs) < FLOOR_BOUNCE_MS;
+        if (ok && !bounce) floorPrevMs = tsMs;
+      }
+    }
+    if (shown) {
+      if (ok) {
+        floorCloseAt = now + left; // nuova suonata col riquadro aperto: riparte il conto
+        var t = sr && sr.querySelector(".ttl");
+        if (t) t.textContent = floorView(hass).title; // il messaggio della suonata nuova
+        if (floorPlayerBad()) restartFloorPlayer(hass); // video morto: si riprova il dal vivo
+      }
+      if (now >= floorCloseAt) { close(); return; }
+      refreshVideo(hass);
+      syncPlayer(hass);
+      renderFloorLeft(now);
+      return;
+    }
+    if (!ok) return;
+    if (bounce && floorUserClosed) return; // appena chiuso a mano: rimbalzo o doppio invio
+    floorUserClosed = false;
+    floorCloseAt = now + left;
+    floorNote = ""; floorNoteUntil = 0;
+    show(hass, "floor");
+    renderFloorLeft(now);
+  }
+
   function tick() {
     var hass = getHass();
     if (!hass) return;
     if (!cfg) { ensureCfg(hass); return; }
-    if (!lsGet()) { if (host) close(); dismissed = false; shownAt = 0; rang = false; return; } // non abilitato qui
+    maybeRefreshCfg(hass);
+    if (!lsGet()) { // non abilitato qui
+      dismissed = false; shownAt = 0; rang = false;
+      // Eccezione del fuoriporta: sulla plancia dove porta la sua notifica il riquadro compare
+      // anche qui (chi tocca la notifica vuole vedere chi c'e'), salvo che la targa sia occupata.
+      // La plancia automatica della targa resta solo sui dispositivi abilitati, come prima.
+      var saOff = statoActive(hass);
+      var targaBusy = saOff !== null ? saOff : callIsOn(hass);
+      if (onNotifyDashboard() && !targaBusy) {
+        if (host && mode !== "floor") close();
+        floorTick(hass, Date.now());
+        return;
+      }
+      if (host) close();
+      floorSeen(hass); // riabilitandolo non riapre una suonata gia' passata
+      return;
+    }
     var now = Date.now();
     var sa = statoActive(hass);
     var on = callIsOn(hass);
     if (on) rang = true; // ha SQUILLATO in questo ciclo (chiamata in arrivo = incoming)
+    var callShown = !!host && mode === "call";
     var active;
     if (sa !== null) {
       // add-on: "in corso" finche' lo Stato non torna "a riposo" (NON sul binary OFF).
@@ -463,10 +806,19 @@
       // fallback: mentre il sensore di chiamata e' ON, OPPURE — una volta aperta — per
       // almeno hold_sec dall'apertura (copre i sensori a impulso ~5 s). La finestra
       // parte da shownAt (non si aggiorna mentre e' ON: niente scia dopo una chiamata lunga).
-      active = on || (!!host && shownAt && now < shownAt + holdMs());
+      active = on || (callShown && shownAt && now < shownAt + holdMs());
     }
-    if (!active) { if (host) close(); dismissed = false; shownAt = 0; rang = false; return; } // fine: reset + chiudi
-    if (host) { refreshVideo(hass); refreshButtons(hass); syncPlayer(hass); return; }
+    if (!active) {
+      if (callShown) close(); // fine: reset + chiudi
+      dismissed = false; shownAt = 0; rang = false;
+      floorTick(hass, now);
+      return;
+    }
+    if (callShown) {
+      refreshVideo(hass); refreshButtons(hass); syncPlayer(hass);
+      floorSeen(hass); // la targa ha la precedenza: un fuoriporta intanto non si apre dopo
+      return;
+    }
     // Apri la plancia automatica SOLO per una chiamata IN ARRIVO. Segnale, in ordine di
     // preferenza: l'attributo stabile `origin` del sensore Stato ("incoming"|"monitor", valido
     // per TUTTA la chiamata, azzerato a riposo), se l'add-on lo espone; altrimenti `rang` (il
@@ -476,9 +828,44 @@
     // plancia non si riapre (edge stretto, kiosk); con `origin` invece si riapre.
     var origin = originNow(hass);
     var incoming = (origin !== null) ? (origin === "incoming") : rang;
-    if (!dismissed && incoming) { show(hass); shownAt = now; }
+    if (!dismissed && incoming) {
+      if (host) close(); // era aperto il riquadro del fuoriporta: la targa ha la precedenza
+      show(hass, "call"); shownAt = now;
+      floorSeen(hass);
+      return;
+    }
+    // Conversazione con la targa in corso (risposta dalla card, autoaccensione): la targa ha la
+    // precedenza anche qui, il riquadro del fuoriporta non copre la card (resta la notifica).
+    if (convActive(hass)) {
+      if (host && mode === "floor") close();
+      floorSeen(hass);
+      return;
+    }
+    // Targa che squilla ma con la plancia chiusa a mano: il fuoriporta puo' aprirsi.
+    floorTick(hass, now);
   }
 
   setInterval(tick, 1000);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(tick, 150); });
+  // Chiusa la vista di HA aperta dalla plancia della targa: si riaccende l'altoparlante spento
+  // all'apertura. HA la manda (bubbles + composed) dal dialogo nello shadow di <home-assistant>.
+  window.addEventListener("dialog-closed", function (e) {
+    var d = e && e.detail && e.detail.dialog;
+    if (d !== "ha-more-info-dialog") return;
+    moreInfoEnt = null; // la vista non c'e' piu': niente da chiudere dopo
+    if (!audioPaused) return;
+    audioPaused = false;
+    if (host && mode === "call") setOverlayAudio(true);
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    skewStale = true; // al ritorno: rileggi la config e lo scarto prima di giudicare una suonata
+    var lontano = hiddenAt && Date.now() - hiddenAt > 5000;
+    hiddenAt = 0;
+    setTimeout(function () {
+      tick();
+      // Riquadro rimasto aperto mentre la pagina era sospesa (iOS): il video e' quasi certamente
+      // fermo anche se il browser lo dice ancora collegato. Si riparte, una volta.
+      if (lontano && host && mode === "floor") restartFloorPlayer(getHass());
+    }, 150);
+  });
 })();

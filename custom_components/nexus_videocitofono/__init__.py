@@ -23,6 +23,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
 
 from .const import (
     ADDON_UNIQUE_IDS,
@@ -31,12 +32,18 @@ from .const import (
     CONF_CAMERA,
     CONF_DASHBOARD_PATH,
     CONF_DOOR_BUTTON,
+    CONF_FLOOR_CAMERA,
+    CONF_FLOOR_DOOR,
+    CONF_FLOOR_TIMEOUT,
     CONF_HANGUP_BUTTON,
     CONF_RING_HOLD_SEC,
     CONF_TALK_TIMEOUT,
     CONF_TITLE,
     CONF_USE_ADDON,
     DEFAULT_CALL_SENSOR,
+    DEFAULT_DASHBOARD,
+    DEFAULT_FLOOR_TIMEOUT,
+    DEFAULT_FLOOR_TITLE,
     DEFAULT_RING_HOLD_SEC,
     DEFAULT_TALK_TIMEOUT,
     DEFAULT_TITLE,
@@ -215,6 +222,11 @@ def _async_register_ws(hass: HomeAssistant) -> None:
         if hold is None:
             hold = DEFAULT_RING_HOLD_SEC  # 0 e' valido ("chiudi subito"), quindi niente `or`
         use_addon = uses_addon(opt)
+        floor_timeout = opt.get(CONF_FLOOR_TIMEOUT)
+        try:
+            floor_timeout = int(floor_timeout)
+        except (TypeError, ValueError):
+            floor_timeout = DEFAULT_FLOOR_TIMEOUT
         result = {
             "use_addon": use_addon,  # la card lo usa per decidere se adeguarsi al ponte
             "call_sensor": opt.get(CONF_CALL_SENSOR) or DEFAULT_CALL_SENSOR,
@@ -230,6 +242,19 @@ def _async_register_ws(hass: HomeAssistant) -> None:
             "autostart": None,  # button "Autoaccensione" (chiama la targa senza suonata); None se la marca non la supporta
             "talk_timeout_s": opt.get(CONF_TALK_TIMEOUT, DEFAULT_TALK_TIMEOUT),  # durata max conversazione: la plancia ci fa il conto alla rovescia
             "floor_ring": None,  # EVENT "Fuoriporta" (Vimar): la card ne mostra un'indicazione; None se la marca non ce l'ha
+            # Riquadro del fuoriporta nel guardiano: telecamera (None = nessun riquadro), apriporta
+            # facoltativo, chiusura automatica e titolo (lo stesso della notifica del fuoriporta).
+            "floor_camera": opt.get(CONF_FLOOR_CAMERA) or None,
+            "floor_door": opt.get(CONF_FLOOR_DOOR) or None,
+            "floor_timeout_s": max(1, floor_timeout),
+            "floor_title": DEFAULT_FLOOR_TITLE,
+            # Percorso che apre il tocco sulla notifica (stessa regola di notify_manager): li' il
+            # riquadro del fuoriporta compare anche sui dispositivi non abilitati.
+            "notify_url": opt.get(CONF_DASHBOARD_PATH, DEFAULT_DASHBOARD) or None,
+            # Ora di HA: il guardiano ne ricava lo scarto del proprio orologio, per giudicare
+            # quanto e' vecchio un fuoriporta (lo stato dell'EVENT e' l'ora della suonata).
+            # Millesimi come lo stato dell'EVENT: Safari (iPhone/iPad) legge sicuro questo formato.
+            "now": dt_util.utcnow().isoformat(timespec="milliseconds"),
         }
         # Con l'add-on ON: le sue entita' (risolte per unique_id) VINCONO sui CONF_*
         # manuali, e la camera e' lo stream "intercom" dell'integrazione.

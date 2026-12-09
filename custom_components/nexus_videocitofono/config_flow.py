@@ -16,7 +16,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.helpers import entity_registry as er, selector
 
 # Domini "azionabili" per apriporta/rispondi/riaggancia: brand-agnostico.
 # Vimar usa button; Dahua & co. possono usare switch/lock/rele'/script.
@@ -33,6 +33,7 @@ ACTION_DOMAINS = [
 ]
 
 from .const import (
+    ADDON_UNIQUE_IDS,
     BRAND_DAHUA,
     BRAND_DEFAULTS,
     BRAND_GENERIC,
@@ -47,6 +48,9 @@ from .const import (
     CONF_DOOR_BUTTON,
     CONF_ENABLE_NOTIFY,
     CONF_EXTENSION,
+    CONF_FLOOR_CAMERA,
+    CONF_FLOOR_DOOR,
+    CONF_FLOOR_TIMEOUT,
     CONF_HANGUP_BUTTON,
     CONF_IOS_CRITICAL,
     CONF_IOS_SOUND_CALL,
@@ -61,6 +65,7 @@ from .const import (
     CONF_USE_ADDON,
     CONF_VTO_IP,
     DEFAULT_BRAND,
+    DEFAULT_FLOOR_TIMEOUT,
     DEFAULT_IOS_CRITICAL,
     DEFAULT_IOS_SOUND_CALL,
     DEFAULT_IOS_SOUND_FLOOR,
@@ -70,6 +75,7 @@ from .const import (
     DEFAULT_TALK_TIMEOUT,
     DEFAULT_TITLE,
     DOMAIN,
+    uses_addon,
 )
 
 
@@ -264,6 +270,55 @@ class NexusVideocitofonoOptionsFlow(OptionsFlow):
             else vol.Required(CONF_CALL_SENSOR)
         )
 
+        # Fuoriporta: c'e' solo col ponte (add-on) e il plugin Vimar, che pubblica l'EVENT
+        # "Fuoriporta". I suoi campi compaiono con Vimar (anche se l'add-on non e' ancora
+        # partito) o, con un'altra marca col ponte, solo se quell'EVENT esiste davvero.
+        reg = er.async_get(self.hass)
+        fp_dom, fp_uid = ADDON_UNIQUE_IDS["floor_ring"]
+        has_floor = self._brand == BRAND_VIMAR or (
+            uses_addon({CONF_BRAND: self._brand, **self._dahua})
+            and reg.async_get_entity_id(fp_dom, "mqtt", fp_uid) is not None
+        )
+        floor_fields: dict = {}
+        if has_floor:
+            # La telecamera dell'integrazione (lo stream della targa) non e' una scelta sensata
+            # per il fuoriporta: a riposo mostra solo nero. Si esclude dall'elenco.
+            own_cam = reg.async_get_entity_id("camera", DOMAIN, f"{self._entry.entry_id}_camera")
+            cam_cfg = {"domain": "camera"}
+            if own_cam:
+                cam_cfg["exclude_entities"] = [own_cam]
+            floor_cam = cur.get(CONF_FLOOR_CAMERA)
+            if floor_cam and floor_cam == own_cam:
+                floor_cam = None  # gia' salvata cosi': il modulo la rifiuterebbe al salvataggio
+            floor_fields = {
+                vol.Optional(
+                    CONF_FLOOR_CAMERA,
+                    description={"suggested_value": floor_cam},
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(**cam_cfg)
+                ),
+                vol.Optional(
+                    CONF_FLOOR_DOOR,
+                    description={"suggested_value": cur.get(CONF_FLOOR_DOOR)},
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain=ACTION_DOMAINS)
+                ),
+                vol.Optional(
+                    CONF_FLOOR_TIMEOUT,
+                    description={
+                        "suggested_value": cur.get(CONF_FLOOR_TIMEOUT, DEFAULT_FLOOR_TIMEOUT)
+                    },
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=10,
+                        max=600,
+                        step=5,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+
         # NB: i campi opzionali usano "suggested_value" (non "default"), cosi' si possono
         # LASCIARE VUOTI: un campo svuotato resta assente e l'azione non viene mostrata.
         schema = vol.Schema(
@@ -362,6 +417,7 @@ class NexusVideocitofonoOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
+                **floor_fields,
                 vol.Required(
                     CONF_IOS_CRITICAL,
                     default=cur.get(CONF_IOS_CRITICAL, DEFAULT_IOS_CRITICAL),

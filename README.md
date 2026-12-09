@@ -50,6 +50,39 @@ collegata a questo impianto: è lei a creare il servizio `notify.mobile_app_…`
 | Rispondi / Riaggancia | Opzionali (lascia vuoti se il citofono non li ha) |
 | Plancia da aprire al tocco | Es. `/videocitofono-vimar/citofono` |
 | Titolo / Testo | Il testo della notifica |
+| Telecamera per il fuoriporta | Opzionale, solo col ponte: il video che compare quando suonano alla porta di casa |
+| Apriporta del fuoriporta | Opzionale: il comando che apre la porta di casa, come tasto nel riquadro |
+| Chiudi il riquadro del fuoriporta dopo | Secondi, predefinito 60 |
+
+## Fuoriporta con telecamera (dalla 0.3.13)
+
+Col ponte Vimar il **fuoriporta** (il campanello alla porta di casa) manda già la sua notifica.
+Se in **Configura** scegli una **telecamera per il fuoriporta**, alla suonata sui dispositivi
+abilitati compare anche un riquadro col video di quella telecamera, sopra qualunque pagina, come
+la plancia della targa:
+
+- niente Rispondi né Autoaccensione: c'è il tasto **Chiudi** e, se l'hai scelto, **Apriporta**;
+- si chiude da solo dopo i secondi impostati (predefinito 60), contati dalla suonata; una nuova
+  suonata fa ripartire il conto, mentre una seconda suonata subito dopo una chiusura a mano non
+  lo riapre;
+- la **targa** ha la precedenza: se suona, o se si sta parlando con la targa, il riquadro del
+  fuoriporta non compare (e se era aperto si chiude);
+- toccando il video si apre la finestra della telecamera di Home Assistant e il riquadro si
+  chiude; la finestra resta finché non la chiudi o non arriva una nuova suonata;
+- aprendo l'app dalla notifica il riquadro compare per il tempo che resta;
+- se la telecamera non dà il video dal vivo, mostra la sua istantanea, aggiornata ogni 2 secondi.
+
+Vale sui dispositivi dove è acceso l'interruttore «Apri il videocitofono su questo dispositivo».
+Sugli altri il riquadro compare solo nella plancia che si apre toccando la notifica.
+Senza telecamera del fuoriporta resta tutto come prima: solo la notifica. La telecamera
+dell'integrazione (quella della targa) non è fra quelle che si possono scegliere.
+
+Nella 0.3.13 anche nella plancia della **targa** il tocco sul video apre davvero la finestra
+della telecamera di Home Assistant (prima non si apriva): la plancia resta sotto, coi suoi tasti,
+e se il suo altoparlante era acceso si zittisce finché la finestra è aperta, per non sentire la
+voce due volte. A fine chiamata la finestra si chiude con la plancia. In generale, quando si apre
+una plancia o un riquadro nuovo, la finestra aperta prima dal videocitofono si chiude, così non
+resta sopra a coprirla; una finestra aperta da te su un'altra entità non viene toccata.
 
 ## Dashboard «Videocitofono» (dalla 0.3.12)
 
