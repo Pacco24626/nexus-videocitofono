@@ -7,7 +7,7 @@ riconfigurabili dal pannello Opzioni.
 """
 
 DOMAIN = "nexus_videocitofono"
-VERSION = "0.3.13"
+VERSION = "0.3.14"
 
 # --- chiavi di configurazione (opzioni) ---
 CONF_BRAND = "brand"  # marca scelta: guida i default del pannello Configura
@@ -111,6 +111,32 @@ ACTION_ANSWER = "VIMAR_VDC_ANSWER"
 ACTION_DOOR = "VIMAR_VDC_DOOR"
 ACTION_HANGUP = "VIMAR_VDC_HANGUP"
 NOTIFY_TAG = "vimar_vdc_call"
+# Ogni suonata da' a ogni telefono un codice suo, scritto nel nome dei pulsanti della notifica
+# ("VIMAR_VDC_DOOR:<codice>"): torna indietro nell'evento sia da iOS sia da Android (iOS non
+# manda nessun identificativo del telefono, e il relay di Android non inoltra action_data).
+# Il codice dice quale telefono ha premuto e scade: una notifica rimasta nell'elenco non apre
+# piu' dopo ACTION_CODE_TTL_SEC dalla suonata.
+ACTION_CODE_SEP = ":"
+ACTION_CODE_TTL_SEC = 300
+# Rispondi dalla notifica: apre la plancia con questo parametro nell'indirizzo (piu' l'ora
+# della suonata in millisecondi, orologio di HA). Il guardiano lo legge, lo toglie e apre la
+# plancia della chiamata; la risposta parte dal tocco su Rispondi (l'audio non parte senza un
+# tocco nella pagina, su iOS come su Android).
+ANSWER_PARAM = "nexus_vdc"
+ANSWER_PARAM_VALUE = "rispondi"
+ANSWER_PARAM_TS = "nexus_vdc_t"
+# Anteprima su Android: il telefono scarica l'immagine PRIMA di mostrare la notifica (una
+# telecamera lenta ritarderebbe la suonata fino a ~30 s). Quindi HA chiede prima lui
+# l'istantanea: se arriva entro questi secondi la notifica Android la porta, altrimenti parte
+# senza. Le notifiche iOS partono subito (l'anteprima la carica l'app solo all'apertura).
+PREVIEW_CHECK_SEC = 2.0
+# Qualcuno risponde (pulsante di risposta premuto da notifica, plancia o card) entro questo tempo
+# dalla suonata: la notifica di chiamata si toglie da tutti i telefoni.
+ANSWER_CLEAR_SEC = 600
+# Dispositivi kiosk che ricevono anche la notifica: con l'app aperta in primo piano niente
+# banner sopra la plancia (suono e Centro Notifiche restano); ad app chiusa la notifica e'
+# normale. Chiave letta solo dall'app iOS (willPresent); Android la ignora.
+KIOSK_PRESENTATION = ["sound", "list"]
 # Fuoriporta (campanello alla porta di casa, solo col plugin Vimar): notifica DISTINTA dalla
 # targa (tag diverso, NESSUNA azione: non ha video/audio/apriporta propri), evento momentaneo.
 # Il core NON fa debounce (un FP = un evento) -> il debounce lo facciamo qui nella notifica.
@@ -159,6 +185,19 @@ DEFAULT_IOS_VOLUME = 1.0
 # --- guardiano (plancia automatica sui dispositivi scelti) ---
 GUARDIAN_URL = "/nexus_videocitofono/guardian.js"
 WS_CONFIG = "nexus_videocitofono/config"
+
+
+def notify_dashboard(options) -> str | None:
+    """Plancia che apre la notifica (tocco e Rispondi), sempre con la barra iniziale come la
+    legge dashboard.percorso(). Senza marca salvata (pannello mai salvato, oppure opzioni di prima
+    della 0.2.3) vale il percorso scritto o quello di fabbrica; con la marca un campo lasciato
+    vuoto (chiave assente) vuol dire nessuna plancia: Rispondi risponde direttamente."""
+    if CONF_BRAND not in options:
+        raw = options.get(CONF_DASHBOARD_PATH, DEFAULT_DASHBOARD)
+    else:
+        raw = options.get(CONF_DASHBOARD_PATH)
+    testo = str(raw or "").strip().strip("/")
+    return f"/{testo}" if testo else None
 
 
 def uses_addon(options) -> bool:

@@ -8,10 +8,13 @@
  * Dalla 0.3.5: se nell'integrazione c'e' una telecamera per il fuoriporta, alla suonata del
  * fuoriporta apre un riquadro col suo video (Chiudi, Apriporta se impostato, chiusura a tempo).
  * La targa ha sempre la precedenza sul fuoriporta.
+ * Dalla 0.3.6: il Rispondi della notifica apre la plancia con il segno ?nexus_vdc=rispondi; il
+ * guardiano lo toglie dall'indirizzo e apre la plancia della chiamata (anche dove non e'
+ * abilitato) finche' la chiamata e' in corso. La risposta parte dal tocco su Rispondi.
  */
 (function () {
   "use strict";
-  var VERSION = "0.3.5";
+  var VERSION = "0.3.7";
   var LS_KEY = "nexus_vdc_guardian"; // "1" = abilitato su questo dispositivo
   // Avviso di cambio dell'interruttore: lo stesso interruttore sta anche nella plancia
   // (vimar-videocitofono-card >= 0.3.7), che usa la stessa chiave e lo stesso evento. Cosi'
@@ -138,16 +141,22 @@
     // noiseSuppression/autoGainControl. Richiede contesto sicuro (app Companion/https).
     H.startMic = function () {
       if (H.micStream) return Promise.resolve(true);
+      // Richiesta gia' in corso (doppio tocco): la stessa, non una seconda traccia che resterebbe
+      // aperta anche dopo Riaggancia.
+      if (H.micPending) return H.micPending;
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(false);
-      return navigator.mediaDevices.getUserMedia({
+      H.micPending = navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       }).then(function (ms) {
-        if (H.stopped) { try { ms.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} return false; }
+        H.micPending = null;
+        // Player chiuso mentre si aspettava il permesso: null = annullata (il permesso pero' c'e').
+        if (H.stopped) { try { ms.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} return null; }
         H.micStream = ms;
         var tr = ms.getAudioTracks()[0];
         if (tr && H.audioSender) { try { H.audioSender.replaceTrack(tr); } catch (e) {} }
         return true;
-      }).catch(function () { return false; });
+      }).catch(function () { H.micPending = null; return false; });
+      return H.micPending;
     };
     H.setMicMuted = function (muted) {
       if (H.micStream) H.micStream.getAudioTracks().forEach(function (t) { t.enabled = !muted; });
@@ -280,7 +289,122 @@
   var FLOOR_MIN_LEFT_MS = 3000; // meno di cosi' rimasto: non vale la pena aprirlo
   var FLOOR_FIRST_FRAME_MS = 10000; // senza un fotogramma entro questo tempo: istantanee
   var CFG_REFRESH_MS = 300000;
+  var micWanted = false; // Rispondi toccato: il microfono parte appena c'e' il collegamento
+  var micMuteChoice = false; // muto scelto in questa chiamata: vale anche sul player riaperto
   function perfNow() { try { return performance.now(); } catch (e) { return Date.now(); } }
+
+  // ====================== Rispondi dalla notifica ======================
+  // La notifica apre la plancia con ?nexus_vdc=rispondi&nexus_vdc_t=<ora della suonata, ms, HA>.
+  // Il segno si toglie subito dall'indirizzo (HA lo porterebbe nelle altre viste, e la vista di
+  // un'entita' lo rimetterebbe chiudendosi) senza toccare il resto (external_auth=1 delle app).
+  // Si ricorda in sessionStorage: una ricarica della pagina non lo perde, e lo stesso segno vale
+  // una volta sola. La risposta NON parte da sola: l'audio di una pagina non parte senza un tocco
+  // (iOS e Android, impostazioni di fabbrica), quindi si apre la plancia e si aspetta Rispondi.
+  var ANS_KEY = "nexus_vdc_rispondi";
+  var ANS_MAX_MS = 300000; // oltre 5 minuti dalla suonata il segno non vale (come i pulsanti)
+  var intent = null; // ora della suonata (ms, orologio di HA) da aprire; null = niente
+  var forced = false; // plancia della chiamata aperta dal segno (anche dove non e' abilitato)
+  // Se la pagina aperta dalla notifica mostra gia' la plancia del videocitofono (la card), si
+  // risponde da li': niente seconda plancia in sovraimpressione (due Rispondi uno sopra l'altro
+  // confondono). La card puo' comparire qualche centinaio di ms dopo la pagina, quindi prima di
+  // aprire la sovraimpressione si aspetta INTENT_CARD_WAIT_MS; se la card compare dopo, la
+  // sovraimpressione non ancora toccata si chiude (CARD_LATE_MS dall'apertura).
+  var CARD_TAGS = { "VIMAR-VIDEOCITOFONO-CARD": true };
+  var INTENT_CARD_WAIT_MS = 2500;
+  var CARD_LATE_MS = 10000;
+  var intentSince = 0; // perfNow() del primo giro in cui il segno poteva aprire (0 = non ancora)
+  var forcedAt = 0, forcedTouched = false; // apertura della plancia forzata e primo tocco su di essa
+  // Elemento piu' in alto in un punto, scendendo negli shadow root; la sovraimpressione del
+  // guardiano non conta (copre la pagina proprio mentre si controlla se la card e' arrivata).
+  // A ogni livello elementsFromPoint e salto dell'host: elementFromPoint di uno shadow root fa
+  // l'hit test di tutto il documento e ridarebbe la sovraimpressione che sta sopra.
+  function deepHit(x, y) {
+    function top(root) {
+      var list = [];
+      try { list = root.elementsFromPoint(x, y) || []; } catch (e2) { return null; }
+      for (var i = 0; i < list.length; i++) { if (!host || list[i] !== host) return list[i]; }
+      return null;
+    }
+    var e = top(document);
+    for (var n = 0; e && e.shadowRoot && n < 64; n++) {
+      var d = top(e.shadowRoot);
+      if (!d || d === e) break;
+      e = d;
+    }
+    return e;
+  }
+  function inside(node, el) {
+    for (var n = 0; node && n < 500; n++) {
+      if (node === el) return true;
+      node = node.parentNode && node.parentNode.nodeType === 11 ? node.parentNode.host : node.parentNode;
+    }
+    return false;
+  }
+  // La card si VEDE adesso col suo Rispondi attivo: il tasto e' nella finestra, non e' nascosto e
+  // il punto centrale della parte visibile cade proprio sulla card (non coperta, non tagliata
+  // da un contenitore chiuso). Una card in fondo alla pagina, fuori schermo, o senza un Rispondi
+  // utile non conta: li' la sovraimpressione serve.
+  function cardShown(el) {
+    try {
+      var a = el.shadowRoot && el.shadowRoot.getElementById("answer");
+      if (!a) return false;
+      // Rispondi disabilitato perche' manca l'entita' da premere: la card non serve. Disabilitato
+      // perche' la chiamata e' gia' in conversazione (risposta altrove): conta, la sovraimpressione
+      // avrebbe anche lei Rispondi disabilitato e sarebbe solo un doppione.
+      if (a.classList && a.classList.contains("disab")) {
+        var hh = getHass();
+        if (!(hh && hh.states && convActive(hh))) return false;
+      }
+      var r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return false;
+      // Nomi vecchi e nuovi delle opzioni (WebView 105-120 conoscono solo i vecchi).
+      if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, visibilityProperty: true, opacityProperty: true })) return false;
+      var t = a.getBoundingClientRect();
+      if (!(t.width > 0 && t.height > 0)) return false;
+      var vw = window.innerWidth || document.documentElement.clientWidth;
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var x0 = Math.max(t.left, 0), x1 = Math.min(t.right, vw), y0 = Math.max(t.top, 0), y1 = Math.min(t.bottom, vh);
+      if (x1 - x0 < 1 || y1 - y0 < 1) return false; // fuori dalla finestra
+      return inside(deepHit((x0 + x1) / 2, (y0 + y1) / 2), el);
+    } catch (e) { return false; }
+  }
+  function cardInPage() {
+    var ha = document.querySelector("home-assistant");
+    var stack = ha && ha.shadowRoot ? [ha.shadowRoot] : [];
+    var roots = 0;
+    while (stack.length && roots < 3000) {
+      var all = stack.pop().querySelectorAll("*");
+      roots++;
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (CARD_TAGS[el.tagName] && cardShown(el)) return true;
+        if (el.shadowRoot) stack.push(el.shadowRoot);
+      }
+    }
+    return false;
+  }
+  function ssGet() { try { return JSON.parse(sessionStorage.getItem(ANS_KEY) || "null"); } catch (e) { return null; } }
+  function ssSet(v) { try { sessionStorage.setItem(ANS_KEY, JSON.stringify(v)); } catch (e) {} }
+  function captureIntent() {
+    var u;
+    try { u = new URL(location.href); } catch (e) { return; }
+    var p = u.searchParams;
+    if (!p.has("nexus_vdc") && !p.has("nexus_vdc_t")) return;
+    var v = p.get("nexus_vdc"), ts = parseInt(p.get("nexus_vdc_t") || "", 10);
+    p.delete("nexus_vdc"); p.delete("nexus_vdc_t");
+    try { history.replaceState(history.state, "", u.pathname + u.search + u.hash); } catch (e) {}
+    if (v !== "rispondi" || !(ts > 0)) return;
+    var s = ssGet();
+    if (s && s.ts === ts) { if (!s.done) intent = ts; return; } // gia' visto: vale una volta
+    ssSet({ ts: ts, done: false });
+    intent = ts;
+    intentSince = 0;
+  }
+  function intentDone() { if (intent) ssSet({ ts: intent, done: true }); intent = null; intentSince = 0; }
+  (function () { var s = ssGet(); if (s && !s.done && s.ts > 0) intent = s.ts; })();
+  captureIntent();
+  window.addEventListener("location-changed", captureIntent);
+  window.addEventListener("popstate", captureIntent);
 
   // Telecamera dell'overlay aperto (targa o fuoriporta).
   function activeCam() {
@@ -342,10 +466,16 @@
     guardConnecting = !previewAvail(hass);
     renderConnecting();
     rtc = startWebRTC(hass, cam, v, null);
+    // Marche senza anteprima (Vimar): al tocco su Rispondi il collegamento non c'era ancora e il
+    // microfono non poteva partire; parte adesso, col collegamento aperto "in conversazione".
+    if (micWanted) startOverlayMic();
   }
   function stopPlayer() {
     playerToken = null;
     if (rtc) { try { rtc.stop(); } catch (e) {} rtc = null; }
+    // Col collegamento si chiude anche il microfono: l'indicatore deve dirlo (la scelta del muto
+    // resta in micMuteChoice per la riapertura).
+    if (micActive || micMuted) { micActive = false; micMuted = false; renderOverlayMic(); }
     guardConnecting = false; renderConnecting();
   }
   // Player voluto quando l'overlay e' aperto E (anteprima presente, oppure in conversazione).
@@ -442,10 +572,23 @@
   // silenziabile col suo tasto; si chiude con l'overlay. Da provare alla targa (Companion/https).
   function startOverlayMic() {
     if (!rtc || !rtc.startMic) return;
-    rtc.startMic().then(function (ok) { micActive = !!ok; micMuted = false; renderOverlayMic(); });
+    var r = rtc;
+    r.startMic().then(function (ok) {
+      // Permesso negato, prompt chiuso o niente microfono: non si riprova da soli.
+      if (ok === false) micWanted = false;
+      // Player gia' chiuso: niente da fare qui. Se se n'e' aperto un altro nella stessa chiamata, ha
+      // la sua richiesta (startPlayer e Rispondi la fanno con micWanted).
+      if (r !== rtc) return;
+      micActive = !!ok;
+      // Traccia nuova (nasce accesa): riprende la scelta del muto fatta in questa chiamata.
+      micMuted = ok ? micMuteChoice : false;
+      if (ok && r.setMicMuted) r.setMicMuted(micMuted);
+      renderOverlayMic();
+    });
   }
   function setOverlayMicMuted(muted) {
     micMuted = !!muted;
+    micMuteChoice = micMuted; // resta anche se il player si chiude e si riapre
     if (rtc && rtc.setMicMuted) rtc.setMicMuted(micMuted);
     renderOverlayMic();
   }
@@ -584,17 +727,39 @@
     sr = host.attachShadow({ mode: "open" });
     sr.innerHTML = overlayHTML(hass, c);
     document.body.appendChild(host);
-    audioOn = false; micActive = false; micMuted = false; audioPaused = false; // ogni overlay nuovo parte muto, mic spento
+    audioOn = false; micActive = false; micMuted = false; audioPaused = false; micWanted = false; micMuteChoice = false; // ogni overlay nuovo parte muto, mic spento
     var $ = function (id) { return sr && sr.getElementById(id); };
+    // Un tocco qualsiasi sulla plancia: e' in uso, una card comparsa dopo non la chiude.
+    sr.addEventListener("pointerdown", function () { forcedTouched = true; }, true);
+    sr.addEventListener("click", function () { forcedTouched = true; }, true);
     if ($("bd")) $("bd").addEventListener("click", function (e) { if (e.target === $("bd")) userDismiss(); });
     if ($("close")) $("close").onclick = userDismiss;
     // Rispondi = gesto utente -> smuto l'audio; bloccato se gia' "in conversazione"
     // (due dispositivi che rispondono riavviano il relay audio dell'add-on).
-    if (c.answer && $("answer")) $("answer").onclick = function () { if (convActive(hass)) return; activate(hass, c.answer); setOverlayAudio(true); startOverlayMic(); };
+    // Gli stati si leggono da getHass(): HA sostituisce hass a ogni cambio, quello di show() e'
+    // vecchio. Il <video> si smuta e si avvia DENTRO il tocco (lo sblocco dell'audio vale per
+    // quell'elemento); il microfono, se il collegamento non c'e' ancora (Vimar senza anteprima),
+    // parte quando si apre (micWanted, vedi startPlayer).
+    var lastAnswer = 0;
+    if (c.answer && $("answer")) $("answer").onclick = function () {
+      var h = getHass() || hass;
+      if (convActive(h)) return;
+      // Doppio tocco: una sola pressione (lo Stato cambia solo al giro dopo).
+      var ora = Date.now();
+      if (ora - lastAnswer < 1500) return;
+      lastAnswer = ora;
+      activate(h, c.answer);
+      setOverlayAudio(true);
+      var lv = liveVid();
+      if (lv && lv.play) { try { var pr = lv.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
+      micWanted = true;
+      micMuteChoice = false; // Rispondi = microfono acceso, anche se prima era stato messo muto
+      startOverlayMic();
+    };
     if (c.door && $("door")) $("door").onclick = mode === "floor"
-      ? function () { floorDoor(hass, c.door); }
-      : function () { activate(hass, c.door); };
-    if (c.hangup && $("hangup")) $("hangup").onclick = function () { activate(hass, c.hangup); userDismiss(); };
+      ? function () { floorDoor(getHass() || hass, c.door); }
+      : function () { activate(getHass() || hass, c.door); };
+    if (c.hangup && $("hangup")) $("hangup").onclick = function () { activate(getHass() || hass, c.hangup); userDismiss(); };
     if ($("chiudi")) $("chiudi").onclick = userDismiss;
     // Tocco sul video: la vista della telecamera di HA (more-info). L'evento va mandato a
     // <home-assistant>, che lo ascolta solo su se stesso: l'overlay sta fuori, in document.body.
@@ -659,8 +824,9 @@
     if (rtc) { try { rtc.stop(); } catch (e) {} rtc = null; }
     if (host) { host.remove(); host = null; sr = null; }
     audioOn = false; guardConnecting = false; micActive = false; micMuted = false;
-    audioPaused = false;
+    audioPaused = false; micWanted = false; micMuteChoice = false;
     mode = null;
+    forced = false;
   }
   // Chiusura utente. Targa: non riaprire finche' squilla. Fuoriporta: un rimbalzo o un doppio
   // invio subito dopo non lo riapre (vedi floorTick).
@@ -772,12 +938,64 @@
     renderFloorLeft(now);
   }
 
+  // Segno "rispondi" in attesa: apre la plancia della chiamata se la chiamata e' ancora in corso,
+  // anche dove il guardiano non e' abilitato. true = aperta adesso (il resto del giro non serve).
+  function handleIntent(hass, now) {
+    if (skewStale || cfgBusy) return false; // scarto d'orologio da rileggere: al giro dopo
+    var age = (now - skewMs) - intent;
+    if (age > ANS_MAX_MS || age < -60000) { intentDone(); return false; }
+    if (host && mode === "call") { intentDone(); return false; } // gia' aperta (abilitato qui)
+    // Un'autoaccensione (aperta da qualcuno in casa) non e' la chiamata della notifica.
+    if (originNow(hass) === "monitor") { intentDone(); return false; }
+    var sa = statoActive(hass);
+    // Con lo Stato del ponte: in corso finche' non torna "a riposo". Senza: sensore di chiamata
+    // acceso, oppure entro il tempo della suonata (sensori a impulso), contato DALLA suonata.
+    var live = sa !== null ? sa : (callIsOn(hass) || age < holdMs());
+    if (!live) {
+      if (sa === false || (sa === null && age >= holdMs())) intentDone(); // chiamata finita
+      return false;
+    }
+    // Sensore a impulso gia' spento e pochi secondi rimasti: la plancia comparirebbe per un
+    // lampo e si chiuderebbe prima del tocco. Meglio non aprirla.
+    if (sa === null && !callIsOn(hass) && holdMs() - age < FLOOR_MIN_LEFT_MS) {
+      intentDone();
+      return false;
+    }
+    // La plancia c'e' gia' nella pagina (card): si risponde da li', il segno e' consumato. Se sopra
+    // c'era il riquadro del fuoriporta si chiude come chiuso a mano: chi ha toccato Rispondi vuole
+    // la targa, e un rimbalzo del fuoriporta non lo riapre sopra la card.
+    if (cardInPage()) { if (host && mode === "floor") { floorUserClosed = true; close(); } intentDone(); return false; }
+    if (!intentSince) intentSince = perfNow();
+    // La card puo' arrivare dopo: si aspetta. Salvo quando, senza Stato e col sensore a impulso
+    // gia' spento, l'attesa si mangerebbe il tempo rimasto della suonata: allora si apre subito.
+    var urgente = sa === null && !callIsOn(hass) &&
+      holdMs() - age < FLOOR_MIN_LEFT_MS + INTENT_CARD_WAIT_MS + 1000;
+    if (!urgente && perfNow() - intentSince < INTENT_CARD_WAIT_MS) return false;
+    if (host) close(); // era aperto il riquadro del fuoriporta: la targa ha la precedenza
+    show(hass, "call");
+    forced = true;
+    forcedAt = perfNow(); forcedTouched = false;
+    dismissed = false; rang = true;
+    shownAt = sa === null ? Math.min(now, intent + skewMs) : now;
+    floorSeen(hass);
+    intentDone();
+    return true;
+  }
+
   function tick() {
     var hass = getHass();
-    if (!hass) return;
+    if (!hass || !hass.states) return; // all'avvio di HA gli stati arrivano dopo
+    captureIntent(); // il segno puo' arrivare anche dopo il caricamento (navigazione interna)
     if (!cfg) { ensureCfg(hass); return; }
     maybeRefreshCfg(hass);
-    if (!lsGet()) { // non abilitato qui
+    if (intent && handleIntent(hass, Date.now())) return;
+    // Plancia forzata non ancora toccata e la card e' comparsa dopo (pagina lenta): resta la card.
+    // Solo dove il guardiano non e' abilitato: li' la plancia automatica si comporta come sempre.
+    if (forced && host && mode === "call" && !forcedTouched && !lsGet() &&
+        perfNow() - forcedAt < CARD_LATE_MS && cardInPage()) {
+      close();
+    }
+    if (!lsGet() && !(forced && host && mode === "call")) { // non abilitato qui
       dismissed = false; shownAt = 0; rang = false;
       // Eccezione del fuoriporta: sulla plancia dove porta la sua notifica il riquadro compare
       // anche qui (chi tocca la notifica vuole vedere chi c'e'), salvo che la targa sia occupata.

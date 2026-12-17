@@ -1,8 +1,8 @@
 # Nexus Videocitofono
 
 Integrazione **Home Assistant** che aggiunge le comodità d'uso a un videocitofono IP:
-per ora la **notifica azionabile sul telefono** quando qualcuno suona (Rispondi /
-Apriporta / Riaggancia direttamente dalla notifica, e tocco = apre la plancia). In
+per ora la **notifica azionabile sul telefono** quando qualcuno suona (Apriporta /
+Riaggancia direttamente dalla notifica, Rispondi e tocco = apre la plancia). In
 arrivo: la **plancia che compare da sola** sui tablet scelti e la distinzione
 **targa / fuori porta**.
 
@@ -53,6 +53,37 @@ collegata a questo impianto: è lei a creare il servizio `notify.mobile_app_…`
 | Telecamera per il fuoriporta | Opzionale, solo col ponte: il video che compare quando suonano alla porta di casa |
 | Apriporta del fuoriporta | Opzionale: il comando che apre la porta di casa, come tasto nel riquadro |
 | Chiudi il riquadro del fuoriporta dopo | Secondi, predefinito 60 |
+
+## Notifica di chiamata (dalla 0.3.14)
+
+- **Rispondi** apre l'app sulla plancia (quella del campo «Plancia da aprire al tocco»). Se
+  quella pagina mostra già, a schermo, la card del videocitofono si risponde da lì; se no la
+  plancia della chiamata compare da sola in sovraimpressione, anche sui dispositivi dove il
+  guardiano non è abilitato. Dove il guardiano è abilitato la plancia automatica si apre
+  comunque a ogni suonata, come sempre. La conversazione parte toccando **Rispondi**: l'audio
+  di una pagina non parte
+  senza un tocco, né su iPhone né su Android. Su iPhone, la prima volta, l'app chiede se aprire
+  il collegamento: scegli «Apri sempre». Con il campo della plancia lasciato vuoto, Rispondi
+  preme direttamente il pulsante di risposta.
+- Appena qualcuno risponde (dalla notifica, dalla plancia o dalla card) la notifica sparisce
+  da tutti i telefoni.
+- **Apriporta** e **Riaggancia** funzionano per **5 minuti** dalla suonata e solo dal telefono a
+  cui è arrivata la notifica (ogni suonata dà a ogni telefono un codice suo, controllato insieme
+  all'utente Home Assistant dell'app). Una notifica rimasta nell'elenco più a lungo non apre più.
+  Su iPhone non aprono più l'app: la plancia si apre solo toccando la notifica. Se tra i
+  destinatari c'è un gruppo di notifiche invece dei singoli telefoni, il controllo dell'utente
+  non si può fare (vale il solo codice) e manca l'anteprima: il log lo segnala.
+- **Anteprima**: su iPhone, tenendo premuta la notifica, si vede il video dal vivo della
+  telecamera scelta; senza telecamera scelta, col ponte, quello della targa, ma solo dove c'è
+  video prima della risposta (Dahua sì, Vimar no). Su Android l'immagine è un'istantanea e
+  serve una telecamera scelta (lo stream del ponte non dà istantanee): Home Assistant la
+  chiede prima di mandare la notifica e, se la telecamera non risponde entro 2 secondi, la
+  notifica parte senza; con l'immagine il telefono la scarica prima di mostrare la notifica.
+  Vale anche per il fuoriporta, con la sua telecamera.
+- **Tablet a muro**: un iPad che è sia tra i telefoni da avvisare sia tra i kiosk riceve la
+  notifica senza banner quando l'app è aperta (suono e Centro Notifiche restano): sopra la
+  plancia non compare niente. Ad app chiusa la notifica arriva normale. Serve lo schermo sempre
+  acceso nelle impostazioni kiosk dell'app.
 
 ## Fuoriporta con telecamera (dalla 0.3.13)
 

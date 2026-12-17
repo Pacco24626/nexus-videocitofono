@@ -10,6 +10,7 @@ Tutto configurabile dal pannello Opzioni.
 from __future__ import annotations
 
 from functools import partial
+import hashlib
 import logging
 import os
 
@@ -41,7 +42,6 @@ from .const import (
     CONF_TITLE,
     CONF_USE_ADDON,
     DEFAULT_CALL_SENSOR,
-    DEFAULT_DASHBOARD,
     DEFAULT_FLOOR_TIMEOUT,
     DEFAULT_FLOOR_TITLE,
     DEFAULT_RING_HOLD_SEC,
@@ -51,6 +51,7 @@ from .const import (
     GUARDIAN_URL,
     VERSION,
     WS_CONFIG,
+    notify_dashboard,
     uses_addon,
 )
 from .dashboard import async_ascolta_modifiche, async_assicura_dashboard
@@ -188,6 +189,12 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+def _file_tag(path: str) -> str:
+    """Prime 8 cifre dello SHA-1 del file (nell'executor: lettura da disco)."""
+    with open(path, "rb") as f:
+        return hashlib.sha1(f.read()).hexdigest()[:8]
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
     """Serve il guardiano e lo carica su OGNI pannello (via add_extra_js_url)."""
     if hass.data.get(_FRONTEND):
@@ -198,7 +205,13 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
         await hass.http.async_register_static_paths(
             [StaticPathConfig(GUARDIAN_URL, path, False)]
         )
-        add_extra_js_url(hass, f"{GUARDIAN_URL}?v={VERSION}")
+        # Impronta del contenuto nell'indirizzo: un guardiano cambiato (anche a parita' di
+        # versione, per esempio copiato a mano) non viene servito dalla cache del telefono.
+        try:
+            tag = await hass.async_add_executor_job(_file_tag, path)
+        except OSError:
+            tag = ""
+        add_extra_js_url(hass, f"{GUARDIAN_URL}?v={VERSION}" + (f"-{tag}" if tag else ""))
         _LOGGER.debug("Nexus Videocitofono: guardiano registrato su %s", GUARDIAN_URL)
     except Exception as err:  # noqa: BLE001
         hass.data[_FRONTEND] = False
@@ -250,7 +263,7 @@ def _async_register_ws(hass: HomeAssistant) -> None:
             "floor_title": DEFAULT_FLOOR_TITLE,
             # Percorso che apre il tocco sulla notifica (stessa regola di notify_manager): li' il
             # riquadro del fuoriporta compare anche sui dispositivi non abilitati.
-            "notify_url": opt.get(CONF_DASHBOARD_PATH, DEFAULT_DASHBOARD) or None,
+            "notify_url": notify_dashboard(opt),
             # Ora di HA: il guardiano ne ricava lo scarto del proprio orologio, per giudicare
             # quanto e' vecchio un fuoriporta (lo stato dell'EVENT e' l'ora della suonata).
             # Millesimi come lo stato dell'EVENT: Safari (iPhone/iPad) legge sicuro questo formato.
