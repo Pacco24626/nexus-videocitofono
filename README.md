@@ -70,6 +70,10 @@ collegata a questo impianto: è lei a creare il servizio `notify.mobile_app_…`
 - **Apriporta** e **Riaggancia** funzionano per **5 minuti** dalla suonata e solo dal telefono a
   cui è arrivata la notifica (ogni suonata dà a ogni telefono un codice suo, controllato insieme
   all'utente Home Assistant dell'app). Una notifica rimasta nell'elenco più a lungo non apre più.
+  Col ponte premono le sue entità, le stesse della card e della plancia automatica (dalla
+  0.3.15; prima premevano quelle delle opzioni, che col ponte possono essere altre o mancare).
+  Con la card 0.3.10 o successiva, dopo un Riaggancia dalla notifica la card non riapre
+  microfono e audio della conversazione che si sta chiudendo.
   Su iPhone non aprono più l'app: la plancia si apre solo toccando la notifica. Se tra i
   destinatari c'è un gruppo di notifiche invece dei singoli telefoni, il controllo dell'utente
   non si può fare (vale il solo codice) e manca l'anteprima: il log lo segnala.

@@ -236,6 +236,12 @@ class NotifyManager:
         return code
 
     # ------------------------------------------------------------------ anteprima
+    def _azione(self, key: str, conf: str) -> str | None:
+        """Entita' di un'azione (Rispondi, Apriporta, Riaggancia): col ponte la sua, risolta per
+        unique_id come nel WS di card e guardiano (le entita' del ponte vincono); senza, quella
+        delle opzioni."""
+        return self._addon_entity(key) or self._ent(conf)
+
     def _ent(self, key: str):
         """Entita' di un'azione dalle opzioni; vuota/assente -> None (nessuna azione)."""
         return self.entry.options.get(key) or None
@@ -345,9 +351,9 @@ class NotifyManager:
 
     def _notify_data(self, name: str, code: str, ring_ms: int) -> dict:
         dash = notify_dashboard(self.entry.options)
-        answer = self._ent(CONF_ANSWER_BUTTON)
-        door = self._ent(CONF_DOOR_BUTTON)
-        hangup = self._ent(CONF_HANGUP_BUTTON)
+        answer = self._azione("answer", CONF_ANSWER_BUTTON)
+        door = self._azione("door", CONF_DOOR_BUTTON)
+        hangup = self._azione("hangup", CONF_HANGUP_BUTTON)
         # Mostra SOLO le azioni che esistono davvero (brand-agnostico).
         actions = []
         # Rispondi: apre la plancia (l'app in primo piano); il guardiano apre la plancia della
@@ -534,9 +540,9 @@ class NotifyManager:
         raw = str(event.data.get("action") or "")
         base, _, code = raw.partition(ACTION_CODE_SEP)
         mapping = {
-            ACTION_ANSWER: self._ent(CONF_ANSWER_BUTTON),
-            ACTION_DOOR: self._ent(CONF_DOOR_BUTTON),
-            ACTION_HANGUP: self._ent(CONF_HANGUP_BUTTON),
+            ACTION_ANSWER: self._azione("answer", CONF_ANSWER_BUTTON),
+            ACTION_DOOR: self._azione("door", CONF_DOOR_BUTTON),
+            ACTION_HANGUP: self._azione("hangup", CONF_HANGUP_BUTTON),
         }
         if base not in mapping:
             return  # azioni d'altri, o l'evento "URI" che iOS manda col Rispondi: non sono nostre
