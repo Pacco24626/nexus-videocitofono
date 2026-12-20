@@ -11,10 +11,12 @@
  * Dalla 0.3.6: il Rispondi della notifica apre la plancia con il segno ?nexus_vdc=rispondi; il
  * guardiano lo toglie dall'indirizzo e apre la plancia della chiamata (anche dove non e'
  * abilitato) finche' la chiamata e' in corso. La risposta parte dal tocco su Rispondi.
+ * Dalla 0.3.8 (integrazione 0.3.16): suoneria nella pagina sui dispositivi abilitati, perche' sugli
+ * iPad in Accesso Guidato la notifica di iOS non suona. Vedi «Suoneria in pagina» piu' sotto.
  */
 (function () {
   "use strict";
-  var VERSION = "0.3.7";
+  var VERSION = "0.3.8";
   var LS_KEY = "nexus_vdc_guardian"; // "1" = abilitato su questo dispositivo
   // Avviso di cambio dell'interruttore: lo stesso interruttore sta anche nella plancia
   // (vimar-videocitofono-card >= 0.3.7), che usa la stessa chiave e lo stesso evento. Cosi'
@@ -41,6 +43,188 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+
+  // ====================== Suonatore comune Nexus (v1) ======================
+  // STESSO BLOCCO nel guardiano di Nexus Videocitofono e in quello di Nexus Tecnoalarm: va tenuto
+  // identico nei due file. Il primo che si carica crea il suonatore su window, l'altro lo riusa;
+  // una versione piu' nuova sostituisce la vecchia (chi lo usa lo richiede a ogni giro, mai una
+  // copia tenuta da parte). Un solo suono alla volta: ogni fonte chiede il suo con una priorita'
+  // (allarme 40, tempo di ingresso 30, targa 20, fuoriporta 10) e suona la richiesta piu' alta.
+  // Il suono a ripetizione dura finche' la fonte non lo lascia; quello da suonare un numero di
+  // volte (una, due...) si toglie da solo dopo l'ultima, se la fonte lo lascia, se un suono piu'
+  // importante lo interrompe, o se resta fermo oltre la sua attesa (8 s se la fonte non ne da'
+  // un'altra): fino ad allora, se fermo, si riprova come quello a ripetizione.
+  // iPad con la Companion: serve «WKWebView Media Playback» con Audio spento (Impostazioni ->
+  // Debug, 10 tocchi sulla casetta in fondo, poi chiusura forzata dell'app). Senza, iOS rifiuta
+  // play() senza un tocco: compare in basso l'avviso «Suono bloccato» e toccandolo il suono parte.
+  // A pagina nascosta un rifiuto non conta come blocco (Safari non fa partire un suono da nascosta
+  // senza un tocco): si riprova, e al ritorno in primo piano riparte.
+  // Un play() riuscito a pagina nascosta non garantisce che si senta: al ritorno in primo piano il
+  // suono a ripetizione riparte (quello a volte, se iOS l'ha fermato), e ogni 3 s si riprova se
+  // risulta fermo.
+  function nexusSuonatore() {
+    var VER = 1;
+    var vec = window.__nexusSuonatore;
+    if (vec && vec.ver >= VER) return vec;
+    var S = { ver: VER };
+    var richieste = {}; // fonte -> { fonte, url, prio, loop, id, volte, fatte, scade, seq }
+    var fatti = {}; // fonte -> id dell'ultimo suono «a volte» gia' preso in carico
+    var audio = null, src = null, corrente = null, bloccato = false, avviso = null;
+    var prossimoTentativo = 0, seq = 0;
+    var RIPROVA_MS = 3000, DOPO_ERRORE_MS = 15000, UNA_VOLTA_MAX_MS = 8000;
+    function mostraAvviso(si) {
+      if (!si) { if (avviso) { try { avviso.remove(); } catch (e) {} avviso = null; } return; }
+      if (avviso || !document.body) return;
+      // Sopra tutto (anche la plancia del videocitofono) e toccabile: il tocco resta suo, non
+      // arriva alla pagina sotto (lo sfondo della plancia, toccato, la chiuderebbe).
+      avviso = document.createElement("div");
+      avviso.id = "nexus-suonatore-avviso";
+      avviso.textContent = "\uD83D\uDD07 Suono bloccato: tocca qui per attivarlo";
+      avviso.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);" +
+        "z-index:2147483600;background:#DE4A51;color:#fff;padding:14px 20px;border-radius:24px;" +
+        "font:600 16px/1.3 system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35);" +
+        "cursor:pointer;white-space:nowrap";
+      document.body.appendChild(avviso);
+    }
+    function elemento() {
+      if (audio) return audio;
+      audio = new Audio();
+      audio.preload = "auto";
+      audio.addEventListener("ended", function () {
+        var r = corrente;
+        if (!r || r.loop) return;
+        r.fatte += 1;
+        if (r.fatte < r.volte && richieste[r.fonte] === r) { suona(r); return; } // giro successivo
+        if (richieste[r.fonte] === r) delete richieste[r.fonte];
+        corrente = null;
+        scegli();
+      });
+      audio.addEventListener("error", function () {
+        // File mancante o illeggibile (anche solo per un attimo, rete appena tornata): si riprova
+        // piu' di rado, non una richiesta ogni 3 s. Quello a volte, finita la sua attesa, si toglie.
+        if (corrente) prossimoTentativo = Date.now() + DOPO_ERRORE_MS;
+        // Il browser dopo l'errore lascia paused falso: senza questo il suono muto risulterebbe
+        // in corso (niente riprova, niente scadenza, chi e' in coda aspetterebbe per sempre).
+        try { audio.pause(); } catch (e) {}
+      });
+      return audio;
+    }
+    function suona(r) {
+      var a = elemento();
+      prossimoTentativo = Date.now() + RIPROVA_MS;
+      try {
+        // Dopo un errore (file che mancava) l'elemento non riprova da solo: si ricarica.
+        if (src !== r.url || a.error) { a.src = r.url; src = r.url; }
+        a.loop = !!r.loop;
+        try { a.currentTime = 0; } catch (e) {}
+        var p = a.play();
+        if (p && typeof p.then === "function") {
+          p.then(function () {
+            if (corrente === r) { bloccato = false; mostraAvviso(false); }
+          }, function (err) {
+            if (corrente !== r) return;
+            if (err && err.name === "NotAllowedError" && !document.hidden) { bloccato = true; mostraAvviso(true); }
+            // File che non si legge: il permesso c'era (il browser lo guarda prima della sorgente),
+            // l'avviso manderebbe a cercare la causa sbagliata. AbortError (pause, cambio di file)
+            // non dice niente sul permesso.
+            else if (err && err.name === "NotSupportedError") { bloccato = false; mostraAvviso(false); }
+          });
+        }
+      } catch (e) {}
+    }
+    function ferma() {
+      if (audio) { try { audio.pause(); } catch (e) {} }
+      corrente = null; bloccato = false; mostraAvviso(false);
+    }
+    function fermo() { return !audio || audio.paused; }
+    function scegli() {
+      var now = Date.now(), best = null, f, r;
+      for (f in richieste) {
+        r = richieste[f];
+        // In coda dietro un suono a volte che sta suonando davvero (il fuoriporta dietro il
+        // campanello della targa): aspetta che finisca, anche oltre la sua attesa.
+        if (!r.loop && r !== corrente && corrente && !corrente.loop && !bloccato && !fermo() &&
+            r.scade < now + RIPROVA_MS) r.scade = now + RIPROVA_MS;
+        // Suono a volte fermo oltre la sua attesa (mai partito, bloccato da iOS, fermato a meta'
+        // o file mancante) si toglie: un tocco dopo farebbe suonare un campanello ormai vecchio.
+        // Quello che sta suonando arriva in fondo.
+        if (!r.loop && now > r.scade && (r !== corrente || bloccato || fermo())) { delete richieste[f]; continue; }
+        if (!best || r.prio > best.prio || (r.prio === best.prio && r.seq > best.seq)) best = r;
+      }
+      if (!best) { if (corrente) ferma(); return; }
+      if (best !== corrente) {
+        // Un suono a volte interrotto non riprende dopo (sarebbe un campanello fuori tempo).
+        if (corrente && !corrente.loop && richieste[corrente.fonte] === corrente) delete richieste[corrente.fonte];
+        corrente = best;
+        suona(best);
+        return;
+      }
+      // Stessa richiesta ferma (pagina sospesa da iOS, file che mancava) si riprova; se iOS l'ha
+      // bloccato si aspetta un tocco, inutile riprovare a vuoto.
+      if (!bloccato && fermo() && now >= prossimoTentativo) suona(best);
+    }
+    // Suono a ripetizione: chiamata a ogni giro finche' serve (idempotente).
+    S.chiedi = function (fonte, url, prio) {
+      if (!url) { S.lascia(fonte); return; }
+      var r = richieste[fonte];
+      if (!r || !r.loop || r.url !== url || r.prio !== prio) {
+        richieste[fonte] = { fonte: fonte, url: url, prio: prio, loop: true, seq: ++seq };
+      }
+      scegli();
+    };
+    // Suono da fare `volte` volte di fila: lo stesso id della stessa fonte non risuona (si puo'
+    // chiamare a ogni giro). Un id nuovo ricomincia da capo. `attesaMs`: fin quando, se fermo, si
+    // riprova (predefinita 8 s); la fonte che lo lascia quando non serve piu' puo' darne di piu'.
+    S.suonaVolte = function (fonte, url, prio, id, volte, attesaMs) {
+      if (!url || fatti[fonte] === id) return;
+      fatti[fonte] = id;
+      richieste[fonte] = { fonte: fonte, url: url, prio: prio, loop: false, id: id,
+        volte: Math.max(1, Math.floor(volte) || 1), fatte: 0,
+        scade: Date.now() + (attesaMs > 0 ? attesaMs : UNA_VOLTA_MAX_MS), seq: ++seq };
+      if (corrente && corrente.fonte === fonte) corrente = null; // suonata nuova: riparte da capo
+      scegli();
+    };
+    S.unaVolta = function (fonte, url, prio, id) { S.suonaVolte(fonte, url, prio, id, 1); };
+    S.lascia = function (fonte) {
+      if (!richieste[fonte]) return;
+      delete richieste[fonte];
+      scegli();
+    };
+    S.spegni = function () { richieste = {}; ferma(); };
+    // Tocco con l'audio bloccato da iOS: dentro il gesto play() e' permesso. Prima si toglie un
+    // «una volta» scaduto; se l'elemento e' gia' partito (tocco precedente) non si ricomincia.
+    function gesto() {
+      if (!bloccato) return;
+      scegli();
+      if (bloccato && corrente && audio && audio.paused) suona(corrente);
+    }
+    // Pagina tornata in primo piano: il suono a ripetizione riparte anche se risultava in corso;
+    // quello a volte solo se iOS l'ha fermato ed e' ancora nella sua attesa (giro da capo).
+    function visibile() {
+      if (document.hidden || !corrente || bloccato) return;
+      if (corrente.loop || (fermo() && Date.now() <= corrente.scade)) suona(corrente);
+    }
+    // Giro proprio: scadenze e riprese non dipendono da quando le fonti chiamano.
+    var timer = setInterval(scegli, 1000);
+    document.addEventListener("pointerdown", gesto, true);
+    document.addEventListener("touchend", gesto, true);
+    document.addEventListener("click", gesto, true);
+    document.addEventListener("visibilitychange", visibile);
+    // Sostituito da una versione piu' nuova: si ferma e toglie i suoi ascoltatori.
+    S.ritira = function () {
+      clearInterval(timer);
+      document.removeEventListener("pointerdown", gesto, true);
+      document.removeEventListener("touchend", gesto, true);
+      document.removeEventListener("click", gesto, true);
+      document.removeEventListener("visibilitychange", visibile);
+      S.spegni();
+      if (audio) { try { audio.removeAttribute("src"); audio.load(); } catch (e) {} }
+    };
+    if (vec) { try { (vec.ritira || vec.spegni)(); } catch (e) {} } // le fonti richiedono al giro dopo
+    window.__nexusSuonatore = S;
+    return S;
+  }
+  // ==================== fine Suonatore comune Nexus (v1) ====================
 
   var PRESS = {
     button: ["button", "press"], input_button: ["input_button", "press"],
@@ -720,6 +904,13 @@
   function show(hass, kind) {
     closeOurMoreInfo(); // la plancia nuova non deve finire sotto una vista aperta prima
     mode = kind === "floor" ? "floor" : "call";
+    if (mode === "call") {
+      chiamataN++; // ogni plancia della targa ha il suo campanello (soundTick)
+      // Rispondi della notifica consumato dalla card della pagina un attimo prima: chi l'ha
+      // premuto e' qui, niente campanello (vedi handleIntent).
+      if (rispostaCardAt && perfNow() - rispostaCardAt < RISPOSTA_MS) planciaToccata = true;
+      rispostaCardAt = 0;
+    }
     var c = mode === "floor" ? floorView(hass) : (cfg || {});
     host = document.createElement("div");
     host.id = "nexus-vdc-overlay";
@@ -730,8 +921,25 @@
     audioOn = false; micActive = false; micMuted = false; audioPaused = false; micWanted = false; micMuteChoice = false; // ogni overlay nuovo parte muto, mic spento
     var $ = function (id) { return sr && sr.getElementById(id); };
     // Un tocco qualsiasi sulla plancia: e' in uso, una card comparsa dopo non la chiude.
-    sr.addEventListener("pointerdown", function () { forcedTouched = true; }, true);
-    sr.addEventListener("click", function () { forcedTouched = true; }, true);
+    // Anche il campanello tace al primo tocco sulla plancia: c'e' qualcuno (vedi soundTick).
+    // Sul riquadro del fuoriporta il tocco ferma il suo suono; su Rispondi anche un fuoriporta in
+    // coda non parte (sta per cominciare la conversazione).
+    var tocco = function (e) {
+      forcedTouched = true;
+      if (mode === "floor") {
+        try { nexusSuonatore().lascia("vdc_fuoriporta"); } catch (x) {}
+        return;
+      }
+      if (mode !== "call") return;
+      var t = e && e.target;
+      if (c.answer && t && t.closest && t.closest("#answer")) { rispostaVista(); return; }
+      if (!planciaToccata) {
+        planciaToccata = true;
+        try { nexusSuonatore().lascia("vdc_targa"); } catch (x) {}
+      }
+    };
+    sr.addEventListener("pointerdown", tocco, true);
+    sr.addEventListener("click", tocco, true);
     if ($("bd")) $("bd").addEventListener("click", function (e) { if (e.target === $("bd")) userDismiss(); });
     if ($("close")) $("close").onclick = userDismiss;
     // Rispondi = gesto utente -> smuto l'audio; bloccato se gia' "in conversazione"
@@ -825,8 +1033,11 @@
     if (host) { host.remove(); host = null; sr = null; }
     audioOn = false; guardConnecting = false; micActive = false; micMuted = false;
     audioPaused = false; micWanted = false; micMuteChoice = false;
+    if (mode === "call") rispostaAt = 0; // chiamata finita: il fuoriporta torna a suonare
     mode = null;
     forced = false;
+    planciaToccata = false;
+    try { nexusSuonatore().lascia("vdc_targa"); } catch (e) {} // plancia chiusa: niente squillo
   }
   // Chiusura utente. Targa: non riaprire finche' squilla. Fuoriporta: un rimbalzo o un doppio
   // invio subito dopo non lo riapre (vedi floorTick).
@@ -944,7 +1155,10 @@
     if (skewStale || cfgBusy) return false; // scarto d'orologio da rileggere: al giro dopo
     var age = (now - skewMs) - intent;
     if (age > ANS_MAX_MS || age < -60000) { intentDone(); return false; }
-    if (host && mode === "call") { intentDone(); return false; } // gia' aperta (abilitato qui)
+    if (host && mode === "call") { // gia' aperta (abilitato qui): chi ha premuto Rispondi c'e'
+      rispostaVista();
+      intentDone(); return false;
+    }
     // Un'autoaccensione (aperta da qualcuno in casa) non e' la chiamata della notifica.
     if (originNow(hass) === "monitor") { intentDone(); return false; }
     var sa = statoActive(hass);
@@ -964,7 +1178,13 @@
     // La plancia c'e' gia' nella pagina (card): si risponde da li', il segno e' consumato. Se sopra
     // c'era il riquadro del fuoriporta si chiude come chiuso a mano: chi ha toccato Rispondi vuole
     // la targa, e un rimbalzo del fuoriporta non lo riapre sopra la card.
-    if (cardInPage()) { if (host && mode === "floor") { floorUserClosed = true; close(); } intentDone(); return false; }
+    // Sul dispositivo abilitato la plancia si apre lo stesso sopra la card (giro normale): chi ha
+    // premuto Rispondi e' qui, quella plancia non deve squillare (show) e un fuoriporta non parte.
+    if (cardInPage()) {
+      if (host && mode === "floor") { floorUserClosed = true; close(); }
+      rispostaCardAt = rispostaAt = perfNow();
+      intentDone(); return false;
+    }
     if (!intentSince) intentSince = perfNow();
     // La card puo' arrivare dopo: si aspetta. Salvo quando, senza Stato e col sensore a impulso
     // gia' spento, l'attesa si mangerebbe il tempo rimasto della suonata: allora si apre subito.
@@ -973,6 +1193,8 @@
     if (!urgente && perfNow() - intentSince < INTENT_CARD_WAIT_MS) return false;
     if (host) close(); // era aperto il riquadro del fuoriporta: la targa ha la precedenza
     show(hass, "call");
+    planciaToccata = true; // aperta dal Rispondi della notifica: c'e' qualcuno, niente campanello
+    rispostaAt = perfNow(); // e un fuoriporta non parte sopra la conversazione che comincia
     forced = true;
     forcedAt = perfNow(); forcedTouched = false;
     dismissed = false; rang = true;
@@ -1063,7 +1285,148 @@
     floorTick(hass, now);
   }
 
-  setInterval(tick, 1000);
+  // ====================== Suoneria in pagina (dalla 0.3.8) ======================
+  // Solo dove il guardiano e' abilitato (i tablet a muro). In Accesso Guidato iOS non fa suonare
+  // le notifiche: lo squillo lo fa la pagina, col suonatore comune.
+  // - Targa: il campanello suona DUE volte di fila all'apertura della plancia di una chiamata in
+  //   arrivo, e tace prima se qualcuno tocca la plancia (Rispondi, Apriporta, Riaggancia,
+  //   altoparlante, video: c'e' qualcuno), se Rispondi, Apriporta o Riaggancia vengono premuti da
+  //   un altro dispositivo, se qualcuno sta parlando (Stato del ponte «in conversazione») o se la
+  //   plancia si chiude (fine chiamata, Riaggancia, chiusa a mano).
+  //   Chi preme Rispondi sulla notifica e apre la pagina c'e': li' il campanello non parte.
+  // - Fuoriporta: il suo suono UNA volta per ogni suonata nuova (doppi invii entro 12 s: una),
+  //   anche senza la telecamera del riquadro; non mentre si parla con la targa ne' appena premuto
+  //   Rispondi (lo Stato «in conversazione» arriva dopo). Mentre suona il campanello della targa
+  //   aspetta che finisca (priorita' piu' bassa). Un tocco sul suo riquadro lo ferma.
+  // Si giudica dopo il giro del guardiano, su quello che il giro ha deciso (plancia aperta o no).
+  var PRIO_TARGA = 20, PRIO_FUORIPORTA = 10;
+  // Rispondi visto (perfNow): per un po' un fuoriporta non suona, la conversazione sta per
+  // cominciare. rispostaCardAt: Rispondi della notifica consumato dalla card (vedi show).
+  var rispostaAt = 0, rispostaCardAt = 0, RISPOSTA_MS = 10000;
+  function rispostaRecente() { return rispostaAt > 0 && perfNow() - rispostaAt < RISPOSTA_MS; }
+  // Rispondi visto (tocco su Rispondi, notifica, altro dispositivo): il campanello tace e un
+  // fuoriporta in coda non parte. Prima il fuoriporta: lasciata la targa partirebbe subito.
+  function rispostaVista() {
+    rispostaAt = perfNow();
+    if (mode === "call") planciaToccata = true;
+    try { var S = nexusSuonatore(); S.lascia("vdc_fuoriporta"); S.lascia("vdc_targa"); } catch (e) {}
+  }
+  var CICLI_TARGA = 2; // giri del file del campanello per ogni chiamata
+  var chiamataN = 0; // contatore delle plance della targa aperte (id del campanello)
+  // Suonata del fuoriporta piu' vecchia di cosi' non suona (pagina appena aperta o ricaricata).
+  // Largo abbastanza per un iPad svegliato dallo standby (nella prova del 20/12: 4 s).
+  var FLOOR_SOUND_MAX_AGE_MS = 20000;
+  var floorSoundTs = null; // ultima suonata del fuoriporta gia' considerata per il suono
+  var floorSoundPrevMs = 0; // ora (HA) dell'ultima suonata del fuoriporta che ha suonato
+  var planciaToccata = false; // primo tocco sulla plancia della chiamata: il campanello tace
+  // Rispondi, Apriporta o Riaggancia premuti da un altro dispositivo (anche dalle azioni della
+  // notifica, che premono le stesse entita'): lo stato di un button e' l'ora dell'ultima pressione.
+  // Premuto = ora della pressione dall'inizio della chiamata in poi (orologio di HA, niente
+  // scarto da correggere), anche prima che la plancia di QUESTA pagina si aprisse (iPad che si
+  // sveglia dopo); in piu' un'ora nuova rispetto alla foto presa all'apertura.
+  var tastiPlancia = null, tastiFoto = null, tastiDa = NaN;
+  var IMPULSO_MAX_MS = 10000;
+  // Inizio della chiamata (ms, orologio di HA): ultimo cambio dello Stato del ponte; senza Stato,
+  // del sensore di chiamata (gia' spento: impulso di pochi secondi, si conta da prima).
+  function inizioChiamata(hass) {
+    var s = cfg.status_sensor && statoActive(hass) !== null ? hass.states[cfg.status_sensor] : null;
+    if (s) return Date.parse(s.last_changed);
+    var c = cfg.call_sensor ? hass.states[cfg.call_sensor] : null;
+    if (!c) return NaN;
+    return Date.parse(c.last_changed) - (c.state === "on" ? 0 : IMPULSO_MAX_MS);
+  }
+  // Le entita' a stato-ora: lo stato e' l'ora dell'ultima pressione (scene: dell'ultima attivazione).
+  function aStatoOra(d) { return d === "button" || d === "input_button" || d === "scene"; }
+  // Firma di una pressione. Entita' a stato-ora: lo stato. Script e automation: l'ora dell'ultimo
+  // avvio. Lock, switch, light, cover (Dahua & co.): l'ora del passaggio ad aperto/acceso, vuota
+  // se chiusi/spenti (la richiusura da sola non e' una pressione).
+  function firmaTasto(d, s) {
+    if (!s) return "";
+    if (aStatoOra(d)) return String(s.state);
+    var a = s.attributes || {};
+    if (d === "script" || d === "automation") return a.last_triggered ? String(a.last_triggered) : "";
+    var v = s.state;
+    var attivo = d === "lock" ? (v === "unlocked" || v === "unlocking" || v === "open" || v === "opening")
+      : d === "cover" ? (v === "open" || v === "opening") : v === "on";
+    return attivo && s.last_changed ? String(s.last_changed) : "";
+  }
+  function tastiTarga(hass) {
+    var foto = {};
+    [cfg.answer, cfg.door, cfg.hangup].forEach(function (id) {
+      if (!id) return;
+      var d = String(id).split(".")[0];
+      if (!PRESS[d]) return;
+      foto[id] = firmaTasto(d, hass.states[id]);
+    });
+    return foto;
+  }
+  // L'entita' premuta altrove ("" = nessuna).
+  function tastoPremutoAltrove(hass) {
+    var ora = tastiTarga(hass);
+    if (tastiPlancia !== host) { tastiPlancia = host; tastiFoto = ora; tastiDa = inizioChiamata(hass); }
+    for (var id in ora) {
+      var t = Date.parse(ora[id]);
+      if (isNaN(t)) continue; // unknown, unavailable, chiusa/spenta: nessuna pressione
+      // Una pressione per QUESTA chiamata viene dopo la notifica, quindi dopo l'inizio.
+      if (ora[id] !== tastiFoto[id] || t >= tastiDa) return id;
+    }
+    return "";
+  }
+  function soundTick() {
+    var S = nexusSuonatore();
+    var hass = getHass();
+    if (!hass || !hass.states || !cfg) { S.lascia("vdc_targa"); return; }
+    if (!lsGet()) {
+      S.lascia("vdc_targa");
+      floorSoundTs = floorStamp(hass) || floorSoundTs; // riabilitandolo non suona una suonata passata
+      return;
+    }
+    var conv = convActive(hass);
+    if (host && mode === "call" && !planciaToccata) {
+      var premuto = tastoPremutoAltrove(hass);
+      if (rispostoDallaNotifica() || (premuto && premuto === cfg.answer)) rispostaVista();
+      else if (premuto) planciaToccata = true;
+    }
+    var squilla = !!host && mode === "call" && !planciaToccata && !conv;
+    // Si parla con la targa (o si e' appena risposto): niente fuoriporta sopra la voce. Prima
+    // della targa: lasciata la targa, un fuoriporta in attesa partirebbe per un attimo.
+    var risposto = conv || rispostaRecente();
+    if (risposto) S.lascia("vdc_fuoriporta");
+    // Chiamato a ogni giro: per la stessa plancia il suonatore lo prende una volta sola. Attesa =
+    // durata della suonata: se iOS lo ferma (iPad che si sveglia) si riprova finche' la plancia
+    // e' aperta; qui lo si lascia appena non serve piu'.
+    if (squilla) S.suonaVolte("vdc_targa", cfg.sound_call, PRIO_TARGA, "targa" + chiamataN, CICLI_TARGA, holdMs());
+    else S.lascia("vdc_targa");
+    var ts = floorStamp(hass);
+    if (!ts || ts === floorSoundTs) return;
+    if (skewStale || cfgBusy) return; // scarto d'orologio in rilettura: si giudica al giro dopo
+    floorSoundTs = ts;
+    if (risposto) return;
+    var tsMs = Date.parse(ts);
+    if (isNaN(tsMs)) return;
+    var age = (Date.now() - skewMs) - tsMs;
+    if (age < -5000 || age > FLOOR_SOUND_MAX_AGE_MS) return;
+    // Rimbalzo o doppio invio (entro 12 s dall'ultima che ha suonato): come notifica e riquadro.
+    var d = tsMs - floorSoundPrevMs;
+    if (floorSoundPrevMs && d >= 0 && d < FLOOR_BOUNCE_MS) return;
+    floorSoundPrevMs = tsMs;
+    // Col campanello della targa in corso aspetta che finisca (priorita' piu' bassa: il suonatore
+    // lo tiene in coda finche' il campanello suona); con la plancia della targa muta suona subito.
+    S.unaVolta("vdc_fuoriporta", cfg.sound_floor, PRIO_FUORIPORTA, ts);
+  }
+  // Segno «Rispondi» della notifica ancora da consumare (al ritorno in primo piano handleIntent
+  // aspetta lo scarto d'orologio, e intanto la plancia puo' aprirsi dal giro normale).
+  function rispostoDallaNotifica() {
+    if (!intent) return false;
+    var age = (Date.now() - skewMs) - intent;
+    return age <= ANS_MAX_MS && age >= -60000;
+  }
+  function giro() {
+    tick();
+    try { soundTick(); } catch (e) {}
+  }
+
+  setInterval(giro, 1000);
   // Chiusa la vista di HA aperta dalla plancia della targa: si riaccende l'altoparlante spento
   // all'apertura. HA la manda (bubbles + composed) dal dialogo nello shadow di <home-assistant>.
   window.addEventListener("dialog-closed", function (e) {
@@ -1080,7 +1443,7 @@
     var lontano = hiddenAt && Date.now() - hiddenAt > 5000;
     hiddenAt = 0;
     setTimeout(function () {
-      tick();
+      giro();
       // Riquadro rimasto aperto mentre la pagina era sospesa (iOS): il video e' quasi certamente
       // fermo anche se il browser lo dice ancora collegato. Si riparte, una volta.
       if (lontano && host && mode === "floor") restartFloorPlayer(getHass());

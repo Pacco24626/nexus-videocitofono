@@ -84,10 +84,76 @@ collegata a questo impianto: è lei a creare il servizio `notify.mobile_app_…`
   chiede prima di mandare la notifica e, se la telecamera non risponde entro 2 secondi, la
   notifica parte senza; con l'immagine il telefono la scarica prima di mostrare la notifica.
   Vale anche per il fuoriporta, con la sua telecamera.
-- **Tablet a muro**: un iPad che è sia tra i telefoni da avvisare sia tra i kiosk riceve la
-  notifica senza banner quando l'app è aperta (suono e Centro Notifiche restano): sopra la
-  plancia non compare niente. Ad app chiusa la notifica arriva normale. Serve lo schermo sempre
-  acceso nelle impostazioni kiosk dell'app.
+- **Tablet a muro**: un iPad che è sia tra i telefoni da avvisare sia tra i kiosk (in tutti e
+  due col suo `mobile_app_…`) riceve la notifica senza banner quando l'app è aperta (suono e
+  Centro Notifiche restano): sopra la plancia non compare niente. Ad app chiusa la notifica
+  arriva normale. Per lo standby e lo squillo vedi la sezione seguente.
+
+## Tablet a muro: standby e suoneria (dalla 0.3.16)
+
+Un iPad a muro con l'app Companion in **Accesso Guidato** può restare in standby (schermo
+spento): una notifica accende lo schermo direttamente sull'app, senza chiedere il codice, e la
+plancia compare in circa un secondo. In Accesso Guidato però **iOS non fa suonare le
+notifiche**, e non c'è un'impostazione per cambiarlo: lo squillo lo fa la pagina.
+
+- A svegliarlo è l'opzione **«Kiosk da svegliare (screensaver e standby)»**: ai tablet di
+  quell'elenco, alla suonata della targa e al fuoriporta, arrivano il comando che toglie lo
+  screensaver e una notifica di risveglio che accende lo schermo anche dallo standby. Chi è
+  anche tra i telefoni da avvisare riceve solo la notifica della suonata, che lo accende già
+  (se in tutti e due gli elenchi è indicato col suo `mobile_app_…`, non tramite un gruppo).
+  Con l'app in primo piano la notifica di risveglio non mostra banner e non suona. Si cancella
+  con la risposta o con un pulsante della notifica, a fine chiamata (non prima di 30 secondi,
+  perché arrivi) e, per il fuoriporta, dopo 30 secondi. Lo stesso tablet va abilitato anche
+  per il guardiano, perché è lì che la pagina suona. Comando e notifica passano in locale se
+  nell'app Companion del tablet sono impostati l'indirizzo interno e la rete Wi-Fi di casa
+  (Local Push); altrimenti passano dal servizio di notifiche push, che vuole internet.
+
+- Sui dispositivi dove il **guardiano è abilitato** il campanello della targa suona **due volte**
+  di fila all'apertura della plancia, poi tace. Smette prima al primo tocco sulla plancia
+  (Rispondi, Apriporta, Riaggancia, altoparlante, video…), quando da un altro telefono si
+  preme Apriporta o Riaggancia (anche dalla notifica) o si risponde, alla chiusura della
+  plancia e a fine chiamata. Sul dispositivo aperto col Rispondi della notifica non parte.
+  Apriporta e Riaggancia possono essere anche serrature, relè o script (Dahua & co.): conta il
+  loro passaggio ad aperto/acceso o l'avvio, non la richiusura da sola.
+- Il fuoriporta suona **una volta** a ogni suonata (anche senza la telecamera del fuoriporta;
+  due suonate entro 12 secondi contano come una, come per la notifica). Durante una
+  conversazione con la targa non suona, e nemmeno appena premuto Rispondi; mentre suona il
+  campanello della targa aspetta che finisca e poi suona. Un tocco sul suo riquadro lo ferma.
+- I due suoni, `nexus_campanello.wav` e `nexus_fuoriporta.wav`, sono **inclusi
+  nell'integrazione**: non c'è niente da copiare. Sono quelli dei campi «Suono iOS della targa» e
+  «Suono iOS del fuoriporta» (con «default» la pagina usa quelli inclusi). Per un suono tuo
+  mettilo nella cartella `www` di Home Assistant (`/config/www`) e scrivi il suo nome nel campo
+  (un `.wav` vale sia per la pagina sia per la notifica degli iPhone; un `.mp3` la pagina lo
+  suona, ma come suono di notifica iOS potrebbe non valere e gli iPhone userebbero quello
+  standard; `.caf` e `.aiff` la pagina li suona solo nei browser Apple). Se la cartella `www`
+  non c'era, dopo averla creata va riavviato Home Assistant: la serve solo se c'era all'avvio.
+  Il file si controlla quando l'integrazione parte (avvio di Home Assistant, ricarica
+  dell'integrazione, modifica delle opzioni): se allora non c'è, o la cartella non è ancora
+  servita (per esempio un suono importato solo nell'app Companion), la pagina usa quello incluso
+  e il registro di Home Assistant lo segnala. Se poi aggiungi, rinomini o togli il file,
+  ricarica l'integrazione (menu ⋮ → Ricarica): fino ad allora la pagina resta sull'indirizzo di
+  prima, e un file tolto vuol dire suoneria muta.
+- Sui telefoni e sui PC dove il guardiano non è abilitato la pagina non suona mai.
+
+Gli stessi file servono per il suono della **notifica** sugli iPhone, che va importato nell'app
+Companion (Impostazioni → Notifiche → Suoni). Si scaricano da Home Assistant stesso, aggiungendo
+all'indirizzo con cui lo apri `/nexus_videocitofono/suoni/nexus_campanello.wav` (o
+`.../nexus_fuoriporta.wav`), oppure da questo repository, cartella
+`custom_components/nexus_videocitofono/suoni/`.
+
+**Da fare su ogni iPad a muro** (una volta):
+
+1. Nell'app Home Assistant: **Impostazioni → Debug**, scorri in fondo e tocca **10 volte il logo
+   della casetta**; compare la sezione sviluppatore.
+2. Apri **«WKWebView Media Playback»** e **spegni «Audio»** (acceso vuol dire che l'audio della
+   pagina parte solo dopo un tocco).
+3. Chiudi l'app dal multitasking e riaprila, poi rientra in Accesso Guidato.
+4. Metti il volume dell'iPad al livello voluto prima di avviare l'Accesso Guidato (lì i tasti del
+   volume possono essere bloccati).
+
+Senza il passo 2 iOS blocca il suono: in basso compare «Suono bloccato: tocca qui per attivarlo»
+e il suono parte toccando l'avviso. Se lo vedi durante una prova, il passo 2 manca o l'app non è
+stata chiusa e riaperta.
 
 ## Fuoriporta con telecamera (dalla 0.3.13)
 

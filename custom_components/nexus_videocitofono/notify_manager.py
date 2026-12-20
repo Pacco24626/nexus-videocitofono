@@ -15,7 +15,7 @@ import secrets
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util, slugify
 
 from .const import (
@@ -60,6 +60,11 @@ from .const import (
     KIOSK_DEBOUNCE_SEC,
     KIOSK_HIDE_MESSAGE,
     KIOSK_PRESENTATION,
+    KIOSK_WAKE_CHANNEL,
+    KIOSK_WAKE_FLOOR_TAG,
+    KIOSK_WAKE_MIN_SEC,
+    KIOSK_WAKE_PRESENTATION,
+    KIOSK_WAKE_TAG,
     NOTIFY_TAG,
     PREVIEW_CHECK_SEC,
     notify_dashboard,
@@ -133,6 +138,13 @@ class NotifyManager:
         # Cresce a ogni suonata e a ogni clear: una notifica di chiamata Android ancora in attesa
         # dell'istantanea non parte piu' se nel frattempo e' stata tolta o sostituita.
         self._gen = 0
+        # Notifiche di risveglio dei kiosk in giro, per tag: quando sono partite (monotonic) e la
+        # cancellazione programmata (da annullare se ne parte un'altra).
+        self._wake_at: dict[str, float] = {}
+        self._wake_timer: dict[str, object] = {}
+        # A chi e' arrivata: la cancellazione va a loro, anche se nel frattempo la lista dei
+        # kiosk e' cambiata.
+        self._wake_to: dict[str, list[str]] = {}
 
     def _opt(self, key: str, default):
         """Legge un'opzione (options prevale su data, poi default)."""
@@ -179,6 +191,15 @@ class NotifyManager:
     def async_stop(self) -> None:
         while self._unsub:
             self._unsub.pop()()
+        for annulla in self._wake_timer.values():
+            annulla()
+        self._wake_timer.clear()
+        # Una ricarica (opzioni salvate) non lascia sui kiosk un risveglio in giro: il gestore
+        # nuovo non lo conosce. Al riavvio di HA lo sostituisce la suonata dopo (stesso tag).
+        for tag in list(self._wake_at):
+            self.hass.async_create_background_task(
+                self._clear_wake(tag), f"nexus_videocitofono_clear_{tag}"
+            )
 
     # ------------------------------------------------------------------ telefoni
     def _mobile_entries(self, name: str, loaded_only: bool = True) -> list[ConfigEntry]:
@@ -322,6 +343,10 @@ class NotifyManager:
         old = event.data.get("old_state")
         if new is None:
             return
+        # Fine della chiamata (anche un buco del sensore): via la notifica di risveglio dei kiosk.
+        if old is not None and old.state == "on" and new.state != "on":
+            await self._end_wake(KIOSK_WAKE_TAG)
+            return
         # Solo sul fronte di salita della suonata. Non togliamo la notifica quando il
         # sensore torna a OFF: cosi' funziona sia coi sensori "di stato" (Vimar, resta ON
         # per tutta la chiamata) sia con quelli "a impulso" (un campanello che pulsa
@@ -331,7 +356,7 @@ class NotifyManager:
             return
         # Sveglia il kiosk PRIMA e INDIPENDENTEMENTE da enable_notify: un tablet a muro
         # di solito non riceve la notifica ma deve mostrare la plancia.
-        await self._wake_kiosk()
+        await self._wake_kiosk(KIOSK_WAKE_TAG)
         if not self._opt(CONF_ENABLE_NOTIFY, True):
             return
         await self._send()
@@ -421,6 +446,7 @@ class NotifyManager:
         payload = {"message": "clear_notification", "data": {"tag": NOTIFY_TAG}}
         for name in self._targets():
             await self._call_notify(name, payload)
+        await self._clear_wake(KIOSK_WAKE_TAG)
 
     async def _on_answered(self, event: Event) -> None:
         """Il pulsante di risposta e' stato premuto (dalla plancia, dalla card o dalla notifica):
@@ -433,6 +459,10 @@ class NotifyManager:
             return
         if new.state == old.state:
             return
+        # Il risveglio dei kiosk si toglie con la risposta anche a notifiche spente (non prima
+        # di KIOSK_WAKE_MIN_SEC, perche' arrivi). Con le notifiche, _clear lo toglie subito.
+        if KIOSK_WAKE_TAG in self._wake_at:
+            await self._end_wake(KIOSK_WAKE_TAG)
         if self._ring_at is None or self._now() - self._ring_at > ANSWER_CLEAR_SEC:
             return
         self._ring_at = None  # una volta per suonata
@@ -458,7 +488,7 @@ class NotifyManager:
             return
         # Da qui: un fuoriporta GENUINO e recente. Sveglia il kiosk INDIPENDENTEMENTE da
         # enable_notify (anti-raffica proprio), poi la notifica col suo debounce.
-        await self._wake_kiosk()
+        await self._wake_kiosk(KIOSK_WAKE_FLOOR_TAG, str(new.attributes.get("msg") or "").strip())
         if not self._opt(CONF_ENABLE_NOTIFY, True):
             return
         # DEBOUNCE: un altro ring entro FLOOR_DEBOUNCE_SEC (rimbalzi/doppi invii) si ignora.
@@ -488,13 +518,16 @@ class NotifyManager:
             items.append((name, {"title": title, "message": DEFAULT_FLOOR_MESSAGE, "data": data}))
         await self._deliver(items, camera if self._cam_ok(camera) else None)
 
-    async def _wake_kiosk(self) -> None:
-        """Sveglia i kiosk (iPad/tablet a muro in modalita' kiosk della Companion) dallo
-        screensaver all'inizio della suonata, con anti-raffica (una sola sveglia per suonata).
-        INDIPENDENTE da enable_notify: un tablet a muro di solito non riceve la notifica ma deve
-        mostrare la plancia. Manda il solo message "kiosk_hide_screensaver" (nessun title/data),
-        consegna LOCALE (funziona col cloud spento). Niente "show" a fine chiamata (lo screensaver
-        torna col timer del kiosk); l'autoaccensione non passa di qui (non suona)."""
+    async def _wake_kiosk(self, tag: str, floor_msg: str = "") -> None:
+        """Sveglia i kiosk (iPad/tablet a muro in modalita' kiosk della Companion) all'inizio
+        della suonata, con anti-raffica (una sola sveglia per suonata). INDIPENDENTE da
+        enable_notify: un tablet a muro di solito non riceve la notifica ma deve mostrare la
+        plancia. Il message "kiosk_hide_screensaver" toglie lo screensaver; una notifica di
+        risveglio accende lo schermo di un iPad in standby (il comando da solo no), tranne dove
+        arriva gia' la notifica della suonata. Consegna locale solo col Local Push della
+        Companion (indirizzo interno e rete Wi-Fi impostati nell'app), altrimenti dal servizio
+        push (internet). Niente "show" a fine chiamata (lo screensaver torna col timer del
+        kiosk); l'autoaccensione non passa di qui (non suona)."""
         targets = self._opt(CONF_KIOSK_TARGETS, [])
         if not targets:
             return
@@ -502,8 +535,87 @@ class NotifyManager:
         if self._last_kiosk is not None and (now - self._last_kiosk) < KIOSK_DEBOUNCE_SEC:
             return
         self._last_kiosk = now
+        # Chi riceve la notifica della suonata e' gia' svegliato da quella: niente doppione.
+        gia = set(self._targets()) if self._opt(CONF_ENABLE_NOTIFY, True) else set()
+        payload = None
         for svc in targets:
             await self._call_notify(svc, {"message": KIOSK_HIDE_MESSAGE})
+            name = _svc_name(svc)
+            if not name or name in gia:
+                continue
+            if payload is None:
+                payload = self._wake_payload(tag, floor_msg)
+                self._cancel_wake_timer(tag)
+                self._wake_at[tag] = now
+            ricevuti = self._wake_to.setdefault(tag, [])
+            if name not in ricevuti:
+                ricevuti.append(name)
+            await self._call_notify(name, {**payload, "data": dict(payload["data"])})
+        # Il fuoriporta non ha una fine: la sua notifica di risveglio dura KIOSK_WAKE_MIN_SEC.
+        if payload is not None and tag == KIOSK_WAKE_FLOOR_TAG:
+            await self._end_wake(tag)
+
+    def _wake_payload(self, tag: str, floor_msg: str) -> dict:
+        floor = tag == KIOSK_WAKE_FLOOR_TAG
+        if floor:
+            title = DEFAULT_FLOOR_TITLE + (f": {floor_msg}" if floor_msg else "")
+            message = DEFAULT_FLOOR_MESSAGE
+            sound = self._opt(CONF_IOS_SOUND_FLOOR, DEFAULT_IOS_SOUND_FLOOR)
+        else:
+            title = self._opt(CONF_TITLE, DEFAULT_TITLE)
+            message = self._opt(CONF_MESSAGE, DEFAULT_MESSAGE)
+            sound = self._opt(CONF_IOS_SOUND_CALL, DEFAULT_IOS_SOUND_CALL)
+        data: dict = {
+            "tag": tag,
+            "channel": KIOSK_WAKE_CHANNEL,  # Android: canale proprio, silenziabile a parte
+            "importance": "high",
+            "priority": "high",
+            "ttl": 0,
+            "notification_icon": "mdi:doorbell" if floor else "mdi:doorbell-video",
+            # App in primo piano (tablet gia' sveglio): niente banner sopra la plancia ne' suono,
+            # la pagina suona da se'. In standby arriva normale e accende lo schermo.
+            "presentation_options": list(KIOSK_WAKE_PRESENTATION),
+            # iOS: come la notifica della suonata (critica di default, passa il «Non disturbare»).
+            # In Accesso Guidato iOS non la fa suonare; fuori, il suono una volta.
+            "push": self._push_ios(sound),
+        }
+        dash = notify_dashboard(self.entry.options)
+        if dash:
+            data["url"] = {"_": dash}  # il tocco apre la plancia, come la notifica della suonata
+            data["clickAction"] = dash
+        return {"title": title, "message": message, "data": data}
+
+    def _cancel_wake_timer(self, tag: str) -> None:
+        annulla = self._wake_timer.pop(tag, None)
+        if annulla:
+            annulla()
+
+    async def _end_wake(self, tag: str) -> None:
+        """Fine della suonata: la notifica di risveglio si cancella, ma non prima di
+        KIOSK_WAKE_MIN_SEC dalla partenza (deve arrivare e accendere lo schermo)."""
+        at = self._wake_at.get(tag)
+        if at is None:
+            return
+        resto = at + KIOSK_WAKE_MIN_SEC - self._now()
+        if resto <= 0:
+            await self._clear_wake(tag)
+            return
+        self._cancel_wake_timer(tag)
+
+        async def _scaduto(_now) -> None:
+            self._wake_timer.pop(tag, None)
+            await self._clear_wake(tag)
+
+        self._wake_timer[tag] = async_call_later(self.hass, resto, _scaduto)
+
+    async def _clear_wake(self, tag: str) -> None:
+        """Toglie la notifica di risveglio dai kiosk che l'hanno ricevuta (se ne e' partita una)."""
+        self._cancel_wake_timer(tag)
+        self._wake_at.pop(tag, None)
+        ricevuti = self._wake_to.pop(tag, [])  # vuoto se non e' partito nessun risveglio
+        payload = {"message": "clear_notification", "data": {"tag": tag}}
+        for name in ricevuti:
+            await self._call_notify(name, payload)
 
     async def _call_notify(self, service: str, payload: dict) -> None:
         service = _svc_name(service)  # accetta "notify.mobile_app_x" o "mobile_app_x"

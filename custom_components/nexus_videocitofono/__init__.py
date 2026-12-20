@@ -13,6 +13,7 @@ from functools import partial
 import hashlib
 import logging
 import os
+from urllib.parse import quote
 
 import voluptuous as vol
 
@@ -37,6 +38,8 @@ from .const import (
     CONF_FLOOR_DOOR,
     CONF_FLOOR_TIMEOUT,
     CONF_HANGUP_BUTTON,
+    CONF_IOS_SOUND_CALL,
+    CONF_IOS_SOUND_FLOOR,
     CONF_RING_HOLD_SEC,
     CONF_TALK_TIMEOUT,
     CONF_TITLE,
@@ -44,11 +47,16 @@ from .const import (
     DEFAULT_CALL_SENSOR,
     DEFAULT_FLOOR_TIMEOUT,
     DEFAULT_FLOOR_TITLE,
+    DEFAULT_IOS_SOUND_CALL,
+    DEFAULT_IOS_SOUND_FLOOR,
     DEFAULT_RING_HOLD_SEC,
     DEFAULT_TALK_TIMEOUT,
     DEFAULT_TITLE,
+    BUNDLED_SOUNDS,
     DOMAIN,
     GUARDIAN_URL,
+    SOUNDS_DIR,
+    SOUNDS_URL,
     VERSION,
     WS_CONFIG,
     notify_dashboard,
@@ -60,6 +68,8 @@ from .notify_manager import NotifyManager
 _LOGGER = logging.getLogger(__name__)
 _FRONTEND = f"{DOMAIN}_frontend_registered"
 _WS = f"{DOMAIN}_ws_registered"
+_SOUNDS_WWW = f"{DOMAIN}_suoni_www"  # nome del suono dell'utente -> si puo' servire da /local?
+_SOUNDS_WARNED = f"{DOMAIN}_suoni_avvisati"  # avvisi gia' scritti nel registro (uno per nome)
 
 
 @callback
@@ -90,6 +100,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "platforms": platforms,  # salvato: l'unload deve usare lo STESSO set
     }
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    await _async_check_sounds(hass, entry)
     await _async_register_frontend(hass)
     _async_register_ws(hass)
     # Dashboard «Videocitofono»: creata se manca, a HA avviato (lovelace pronto). Best-effort.
@@ -201,6 +212,13 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
         return
     hass.data[_FRONTEND] = True
     path = os.path.join(os.path.dirname(__file__), "guardian.js")
+    suoni = os.path.join(os.path.dirname(__file__), SOUNDS_DIR)
+    # Suoni inclusi (dalla 0.3.16): la suoneria della pagina non chiede di copiare niente in
+    # /config/www. A parte dal guardiano: se mancassero, il guardiano deve partire lo stesso.
+    try:
+        await hass.http.async_register_static_paths([StaticPathConfig(SOUNDS_URL, suoni, False)])
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Nexus Videocitofono: suoni inclusi non serviti: %s", err)
     try:
         await hass.http.async_register_static_paths(
             [StaticPathConfig(GUARDIAN_URL, path, False)]
@@ -216,6 +234,88 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     except Exception as err:  # noqa: BLE001
         hass.data[_FRONTEND] = False
         _LOGGER.warning("Nexus Videocitofono: guardiano non registrato: %s", err)
+
+
+def _sound_name(name: object, default: str) -> str:
+    """Il file suono di un'opzione iOS: se vale «default» (suono di sistema, che una pagina non
+    puo' suonare), se e' vuoto o se contiene un percorso, vale il file predefinito."""
+    nome = str(name or "").strip()
+    if not nome or nome.lower() == "default" or "/" in nome or "\\" in nome or ".." in nome:
+        nome = default
+    return nome
+
+
+def _page_sound(name: object, default: str, in_www: dict[str, bool] | None = None) -> str:
+    """Indirizzo del file suono per la pagina. I suoni inclusi si servono dall'integrazione; un
+    nome diverso e' un file dell'utente in /config/www (/local). Se all'avvio quel file non si
+    poteva servire (`in_www`: non c'era, per esempio un suono importato solo nella app
+    Companion, o /local non ancora servito) la pagina usa il predefinito, invece di restare
+    muta su un indirizzo che non risponde."""
+    nome = _sound_name(name, default)
+    if nome not in BUNDLED_SOUNDS and (in_www or {}).get(nome) is False:
+        nome = default
+    if nome in BUNDLED_SOUNDS:
+        return f"{SOUNDS_URL}/{nome}"
+    return "/local/" + quote(nome)
+
+
+def _sounds_in_www(cartella: str, nomi: list[str]) -> dict[str, bool]:
+    """Quali suoni dell'utente ci sono davvero in /config/www (nell'executor: disco)."""
+    return {n: os.path.isfile(os.path.join(cartella, n)) for n in nomi}
+
+
+def _local_served(hass: HomeAssistant) -> bool:
+    """/local (la cartella www) e' servita? Home Assistant la registra all'avvio, e solo se la
+    cartella c'era gia': creata dopo, risponde dal riavvio successivo."""
+    try:
+        rotte = {getattr(r, "canonical", None) for r in hass.http.app.router.resources()}
+    except Exception:  # noqa: BLE001 - struttura interna diversa: non si toglie niente
+        return True
+    # Senza nemmeno /static (le cartelle del frontend stesso) l'elenco non e' quello atteso.
+    return "/local" in rotte or "/static" not in rotte
+
+
+async def _async_check_sounds(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Guarda una volta (cambiare le opzioni ricarica) se i suoni scelti che non sono fra quelli
+    inclusi si possono servire da /config/www; il risultato lo usa il comando WS della
+    configurazione. Gli avvisi nel registro una volta sola per nome, finche' HA resta acceso."""
+    opt = entry.options
+    nomi = sorted({
+        n for n in (
+            _sound_name(opt.get(CONF_IOS_SOUND_CALL), DEFAULT_IOS_SOUND_CALL),
+            _sound_name(opt.get(CONF_IOS_SOUND_FLOOR), DEFAULT_IOS_SOUND_FLOOR),
+        ) if n not in BUNDLED_SOUNDS
+    })
+    trovati: dict[str, bool] = {}
+    if nomi:
+        try:
+            trovati = await hass.async_add_executor_job(_sounds_in_www, hass.config.path("www"), nomi)
+        except OSError:
+            trovati = {}
+    servita = not any(trovati.values()) or _local_served(hass)
+    avvisati: set[str] = hass.data.setdefault(_SOUNDS_WARNED, set())
+    for nome, c_e in list(trovati.items()):
+        if c_e and servita:
+            continue
+        trovati[nome] = False
+        chiave = f"{nome}|{c_e}"
+        if chiave in avvisati:
+            continue
+        avvisati.add(chiave)
+        if c_e:
+            _LOGGER.warning(
+                "Nexus Videocitofono: il suono %s e' in /config/www, ma Home Assistant serve quella "
+                "cartella solo se c'era all'avvio: riavvia Home Assistant. Intanto la suoneria dei "
+                "tablet usa il suono incluso", nome,
+            )
+        else:
+            _LOGGER.warning(
+                "Nexus Videocitofono: il suono %s non e' in /config/www: la suoneria dei tablet usa "
+                "il suono incluso (va bene se lo usi solo per la notifica, importato nell'app "
+                "Companion). Se lo copi dopo, ricarica l'integrazione o riavvia Home Assistant",
+                nome,
+            )
+    hass.data[_SOUNDS_WWW] = trovati
 
 
 @callback
@@ -264,6 +364,14 @@ def _async_register_ws(hass: HomeAssistant) -> None:
             # Percorso che apre il tocco sulla notifica (stessa regola di notify_manager): li' il
             # riquadro del fuoriporta compare anche sui dispositivi non abilitati.
             "notify_url": notify_dashboard(opt),
+            # Suoneria nella pagina (dalla 0.3.16), sui soli dispositivi col guardiano abilitato:
+            # gli stessi file dei suoni iOS della notifica (inclusi, o dell'utente in /local).
+            "sound_call": _page_sound(
+                opt.get(CONF_IOS_SOUND_CALL), DEFAULT_IOS_SOUND_CALL, hass.data.get(_SOUNDS_WWW)
+            ),
+            "sound_floor": _page_sound(
+                opt.get(CONF_IOS_SOUND_FLOOR), DEFAULT_IOS_SOUND_FLOOR, hass.data.get(_SOUNDS_WWW)
+            ),
             # Ora di HA: il guardiano ne ricava lo scarto del proprio orologio, per giudicare
             # quanto e' vecchio un fuoriporta (lo stato dell'EVENT e' l'ora della suonata).
             # Millesimi come lo stato dell'EVENT: Safari (iPhone/iPad) legge sicuro questo formato.

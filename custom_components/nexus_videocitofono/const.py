@@ -7,7 +7,7 @@ riconfigurabili dal pannello Opzioni.
 """
 
 DOMAIN = "nexus_videocitofono"
-VERSION = "0.3.15"
+VERSION = "0.3.16"
 
 # --- chiavi di configurazione (opzioni) ---
 CONF_BRAND = "brand"  # marca scelta: guida i default del pannello Configura
@@ -163,9 +163,24 @@ DEFAULT_FLOOR_TIMEOUT = 60
 # message "kiosk_hide_screensaver" (nessun title/data): la Companion iOS in modalita' kiosk
 # nasconde lo screensaver e mostra la plancia. Niente "show" a fine chiamata (lo screensaver
 # torna col timer del kiosk) e niente comando sull'autoaccensione (origin monitor: non suona,
-# quindi non passa dal sensore di chiamata). Consegna LOCALE: funziona anche col cloud spento.
+# quindi non passa dal sensore di chiamata). Consegna locale solo col Local Push della Companion
+# (indirizzo interno e rete Wi-Fi impostati nell'app del tablet), altrimenti dal servizio push
+# (internet).
 KIOSK_HIDE_MESSAGE = "kiosk_hide_screensaver"
 KIOSK_DEBOUNCE_SEC = 12  # anti-raffica: una sola sveglia per suonata (come il fuoriporta)
+# Notifica di risveglio agli stessi kiosk (dalla 0.3.16), insieme al comando: il comando da solo
+# non accende lo schermo di un iPad in standby, una notifica si'. Va ai kiosk che non ricevono
+# gia' la notifica della suonata (quella li accende gia'). Con l'app in primo piano niente banner
+# ne' suono: la pagina suona da se'. Si cancella (a chi l'ha ricevuta) con la risposta o un
+# pulsante della notifica, a una ricarica dell'integrazione, a
+# fine chiamata (ma non prima di KIOSK_WAKE_MIN_SEC: un sensore a impulso torna OFF subito, e la
+# cancellazione non deve arrivare prima della notifica) e, per il fuoriporta, dopo
+# KIOSK_WAKE_MIN_SEC (non ha una fine).
+KIOSK_WAKE_TAG = "vimar_vdc_wake"
+KIOSK_WAKE_FLOOR_TAG = "vimar_vdc_floor_wake"
+KIOSK_WAKE_CHANNEL = "Risveglio tablet"
+KIOSK_WAKE_PRESENTATION = ["list"]
+KIOSK_WAKE_MIN_SEC = 30
 
 # --- suonerie iOS (notifica critica) ---
 # Android: basta il suono per CANALE di notifica (Videocitofono/Fuoriporta), nessun codice.
@@ -185,6 +200,11 @@ DEFAULT_IOS_VOLUME = 1.0
 # --- guardiano (plancia automatica sui dispositivi scelti) ---
 GUARDIAN_URL = "/nexus_videocitofono/guardian.js"
 WS_CONFIG = "nexus_videocitofono/config"
+# Suoni inclusi nell'integrazione (cartella suoni/), serviti per la suoneria della pagina e
+# scaricabili per importarli nella app Companion come suoni delle notifiche iOS.
+SOUNDS_DIR = "suoni"
+SOUNDS_URL = "/nexus_videocitofono/suoni"
+BUNDLED_SOUNDS = frozenset({DEFAULT_IOS_SOUND_CALL, DEFAULT_IOS_SOUND_FLOOR})
 
 
 def notify_dashboard(options) -> str | None:

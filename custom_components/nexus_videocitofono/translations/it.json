@@ -49,7 +49,7 @@
         "data": {
           "enable_notify": "Attiva le notifiche",
           "notify_targets": "Telefoni da avvisare",
-          "kiosk_targets": "Kiosk da svegliare dallo screensaver",
+          "kiosk_targets": "Kiosk da svegliare (screensaver e standby)",
           "call_sensor": "Sensore «chiamata in arrivo»",
           "answer_button": "Pulsante Rispondi (opzionale)",
           "door_button": "Pulsante Apriporta",
@@ -71,7 +71,7 @@
         "data_description": {
           "ring_hold_sec": "La plancia automatica resta aperta almeno questi secondi dopo la suonata. Utile per i citofoni che segnalano la chiamata con un impulso breve (es. Dahua ~5 s): senza, sparirebbe subito. 0 = chiudi appena finisce la suonata. Predefinito 60.",
           "notify_targets": "Serve l'app Home Assistant sul telefono. Se non e' in elenco, digita il nome del servizio (es. mobile_app_iphone_di_mario).",
-          "kiosk_targets": "Solo per tablet/iPad a muro in modalita' kiosk della app Companion: alla suonata (targa e fuoriporta) ricevono un comando che toglie lo screensaver e mostra la plancia. Indipendente dalle notifiche normali (un tablet a muro di solito NON deve riceverle, ma deve svegliarsi). Consegna locale: funziona anche col cloud spento. Vuoto = nessun kiosk.",
+          "kiosk_targets": "Solo per tablet/iPad a muro in modalita' kiosk della app Companion: alla suonata (targa e fuoriporta) ricevono un comando che toglie lo screensaver e mostra la plancia, e una notifica che accende lo schermo anche dallo standby (non quelli che ricevono gia' la notifica della suonata). Indipendente dalle notifiche normali (un tablet a muro di solito NON deve riceverle, ma deve svegliarsi). Senza internet arrivano solo se nella app Companion del tablet sono impostati l'indirizzo interno e la rete Wi-Fi di casa (Local Push). Vuoto = nessun kiosk.",
           "answer_button": "Lascia vuoto se il tuo citofono non ha il «rispondi» a due vie.",
           "hangup_button": "Lascia vuoto se il tuo citofono non ha il «riaggancia».",
           "camera": "La telecamera del citofono: il video nella notifica e nella plancia automatica.",
@@ -82,8 +82,8 @@
           "floor_timeout_s": "Il riquadro del fuoriporta si chiude da solo dopo questi secondi dalla suonata; una nuova suonata fa ripartire il conto. Si chiude anche col tasto Chiudi. Serve la telecamera del fuoriporta. Predefinito 60.",
           "ios_critical": "Solo iPhone: notifica CRITICA, suona anche in silenzioso/Non disturbare. Richiede il permesso «Avvisi critici» per l'app Home Assistant su iOS. Su Android non ha effetto (si usano i canali di notifica). Predefinito acceso.",
           "ios_volume": "Volume della notifica critica iOS, da 0 a 1. Predefinito 1.",
-          "ios_sound_call": "Solo iPhone: nome del file suono per la suonata della targa, importato nella app Companion (Impostazioni → Notifiche → Suoni). Scrivi «default» per il suono di sistema; se il file non e' stato importato, iOS usa comunque quello standard. Predefinito nexus_campanello.wav.",
-          "ios_sound_floor": "Solo iPhone: nome del file suono per il fuoriporta, importato nella app Companion. Scrivi «default» per il suono di sistema; se il file non e' stato importato, iOS usa comunque quello standard. Predefinito nexus_fuoriporta.wav."
+          "ios_sound_call": "Solo iPhone: nome del file suono per la suonata della targa, importato nella app Companion (Impostazioni → Notifiche → Suoni). Scrivi «default» per il suono di sistema; se il file non e' stato importato, iOS usa comunque quello standard. Predefinito nexus_campanello.wav. Lo stesso suono e' la suoneria della pagina sui dispositivi col guardiano abilitato (tablet a muro), due giri: nexus_campanello.wav e' incluso nell'integrazione, un altro nome va messo in /config/www. Con «default» la pagina usa quello incluso.",
+          "ios_sound_floor": "Solo iPhone: nome del file suono per il fuoriporta, importato nella app Companion. Scrivi «default» per il suono di sistema; se il file non e' stato importato, iOS usa comunque quello standard. Predefinito nexus_fuoriporta.wav. Lo stesso suono suona una volta nella pagina sui dispositivi col guardiano abilitato: nexus_fuoriporta.wav e' incluso nell'integrazione, un altro nome va messo in /config/www. Con «default» la pagina usa quello incluso."
         }
       }
     },

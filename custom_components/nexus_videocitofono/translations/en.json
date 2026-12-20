@@ -49,7 +49,7 @@
         "data": {
           "enable_notify": "Enable notifications",
           "notify_targets": "Phones to notify",
-          "kiosk_targets": "Kiosks to wake from the screensaver",
+          "kiosk_targets": "Kiosks to wake (screensaver and standby)",
           "call_sensor": "\"Incoming call\" sensor",
           "answer_button": "Answer control (optional)",
           "door_button": "Open-door control",
@@ -71,7 +71,7 @@
         "data_description": {
           "ring_hold_sec": "The automatic panel stays open at least this many seconds after a ring. Useful for intercoms that signal the call with a short pulse (e.g. Dahua ~5 s), which would otherwise vanish immediately. 0 = close as soon as the ring ends. Default 60.",
           "notify_targets": "Requires the Home Assistant app on the phone. If it is not listed, type the service name (e.g. mobile_app_johns_iphone).",
-          "kiosk_targets": "Only for wall-mounted tablets/iPads in the Companion app's kiosk mode: on a ring (door station and floor doorbell) they receive a command that hides the screensaver and shows the panel. Independent of the normal notifications (a wall tablet usually should NOT receive them, but must wake up). Local delivery: works even with the cloud off. Empty = no kiosk.",
+          "kiosk_targets": "Only for wall-mounted tablets/iPads in the Companion app's kiosk mode: on a ring (door station and floor doorbell) they receive a command that hides the screensaver and shows the panel, plus a notification that turns the screen on even from standby (not those already receiving the ring notification). Independent of the normal notifications (a wall tablet usually should NOT receive them, but must wake up). Without internet they arrive only if the tablet's Companion app has the internal URL and the home Wi-Fi network set (Local Push). Empty = no kiosk.",
           "answer_button": "Leave empty if your intercom has no two-way answer.",
           "hangup_button": "Leave empty if your intercom has no hang-up.",
           "camera": "The intercom camera: the video in the notification and the automatic panel.",
@@ -82,8 +82,8 @@
           "floor_timeout_s": "The floor doorbell box closes by itself this many seconds after the ring; a new ring restarts the count. The Close button closes it too. Needs the floor doorbell camera. Default 60.",
           "ios_critical": "iPhone only: CRITICAL notification, plays even in silent/Do Not Disturb. Requires the \"Critical Alerts\" permission for the Home Assistant app on iOS. No effect on Android (notification channels are used instead). Default on.",
           "ios_volume": "Volume of the iOS critical notification, 0 to 1. Default 1.",
-          "ios_sound_call": "iPhone only: sound file name for the intercom ring, imported into the Companion app (Settings → Notifications → Sounds). Type \"default\" for the system sound; if the file was not imported, iOS plays the standard one anyway. Default nexus_campanello.wav.",
-          "ios_sound_floor": "iPhone only: sound file name for the floor doorbell, imported into the Companion app. Type \"default\" for the system sound; if the file was not imported, iOS plays the standard one anyway. Default nexus_fuoriporta.wav."
+          "ios_sound_call": "iPhone only: sound file name for the intercom ring, imported into the Companion app (Settings → Notifications → Sounds). Type \"default\" for the system sound; if the file was not imported, iOS plays the standard one anyway. Default nexus_campanello.wav. The same sound is the page ringtone on devices with the guardian enabled (wall tablets), played twice: nexus_campanello.wav ships with the integration, any other name must be placed in /config/www. With \"default\" the page uses the bundled one.",
+          "ios_sound_floor": "iPhone only: sound file name for the floor doorbell, imported into the Companion app. Type \"default\" for the system sound; if the file was not imported, iOS plays the standard one anyway. Default nexus_fuoriporta.wav. The same sound plays once in the page on devices with the guardian enabled: nexus_fuoriporta.wav ships with the integration, any other name must be placed in /config/www. With \"default\" the page uses the bundled one."
         }
       }
     },
