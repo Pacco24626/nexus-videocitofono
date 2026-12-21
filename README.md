@@ -50,7 +50,7 @@ collegata a questo impianto: è lei a creare il servizio `notify.mobile_app_…`
 | Rispondi / Riaggancia | Opzionali (lascia vuoti se il citofono non li ha) |
 | Plancia da aprire al tocco | Es. `/videocitofono-vimar/citofono` |
 | Titolo / Testo | Il testo della notifica |
-| Telecamera per il fuoriporta | Opzionale, solo col ponte: il video che compare quando suonano alla porta di casa |
+| Telecamera per il fuoriporta | Opzionale, solo col ponte: il video che compare quando suonano alla porta di casa (senza, sui dispositivi abilitati compare la scritta «Qualcuno sta suonando alla porta») |
 | Apriporta del fuoriporta | Opzionale: il comando che apre la porta di casa, come tasto nel riquadro |
 | Chiudi il riquadro del fuoriporta dopo | Secondi, predefinito 60 |
 
@@ -155,6 +155,31 @@ Senza il passo 2 iOS blocca il suono: in basso compare «Suono bloccato: tocca q
 e il suono parte toccando l'avviso. Se lo vedi durante una prova, il passo 2 manca o l'app non è
 stata chiusa e riaperta.
 
+### Dopo un aggiornamento la pagina si ricarica da sola
+
+Una pagina sempre aperta, come quella di un tablet a muro, continua a usare la versione con cui
+si è aperta. Dalla 0.3.16, dopo un aggiornamento dell'integrazione e il riavvio di Home
+Assistant, sui dispositivi dove il guardiano è abilitato la pagina si ricarica da sola, una
+volta, appena è a riposo: Home Assistant avviato e collegato, nessuna plancia o riquadro
+aperti, nessuna chiamata o conversazione, nessuna suonata recente (della targa negli ultimi 3
+minuti, del fuoriporta nel tempo del suo riquadro), nessun suono (nemmeno dell'allarme di Nexus
+Tecnoalarm), tastierino dell'allarme chiuso e nessun tocco sullo schermo nell'ultimo minuto
+(anche lo schermo che si sveglia conta come un tocco). Senza il sensore Stato del ponte (per
+esempio con Dahua) una conversazione si riconosce solo nei 3 minuti dalla suonata: dopo conta
+il minuto senza tocchi. Succede solo nelle plance e nella Panoramica, mai mentre si modifica
+una plancia, con una finestra di Home Assistant aperta (impostazioni di un'entità o di
+un'area, «Modifica Panoramica») né col fuoco in una pagina web dentro una card: nelle
+Impostazioni, negli Strumenti per sviluppatori, nei componenti aggiuntivi e negli altri
+pannelli la pagina resta com'è finché non la ricarichi tu.
+Con Home Assistant precedente al 2026.11 la pagina ricaricata può arrivare ancora dalla cache
+del browser, con la versione di prima: non riprova (niente ricariche a catena) e la versione
+nuova arriva alla prossima ricarica fatta a mano. Dove il suono parte solo dopo un tocco
+(«Suono bloccato: tocca qui per attivarlo»), dopo la ricarica il tocco serve di nuovo.
+
+**Aggiornando alla 0.3.16** la pagina già aperta non sa ancora ricaricarsi: dopo l'aggiornamento
+e il riavvio di Home Assistant, sugli iPad a muro chiudi l'app Home Assistant e riaprila **una
+volta**, poi rientra in Accesso Guidato. Dagli aggiornamenti successivi non serve più.
+
 ## Fuoriporta con telecamera (dalla 0.3.13)
 
 Col ponte Vimar il **fuoriporta** (il campanello alla porta di casa) manda già la sua notifica.
@@ -166,8 +191,9 @@ la plancia della targa:
 - si chiude da solo dopo i secondi impostati (predefinito 60), contati dalla suonata; una nuova
   suonata fa ripartire il conto, mentre una seconda suonata subito dopo una chiusura a mano non
   lo riapre;
-- la **targa** ha la precedenza: se suona, o se si sta parlando con la targa, il riquadro del
-  fuoriporta non compare (e se era aperto si chiude);
+- la **targa** ha la precedenza: se suona (salvo che la sua plancia sia stata chiusa a mano), o
+  se si sta parlando con la targa, il riquadro del fuoriporta non compare (e se era aperto si
+  chiude);
 - toccando il video si apre la finestra della telecamera di Home Assistant e il riquadro si
   chiude; la finestra resta finché non la chiudi o non arriva una nuova suonata;
 - aprendo l'app dalla notifica il riquadro compare per il tempo che resta;
@@ -175,8 +201,13 @@ la plancia della targa:
 
 Vale sui dispositivi dove è acceso l'interruttore «Apri il videocitofono su questo dispositivo».
 Sugli altri il riquadro compare solo nella plancia che si apre toccando la notifica.
-Senza telecamera del fuoriporta resta tutto come prima: solo la notifica. La telecamera
-dell'integrazione (quella della targa) non è fra quelle che si possono scegliere.
+La telecamera dell'integrazione (quella della targa) non è fra quelle che si possono scegliere.
+
+**Senza telecamera del fuoriporta** (dalla 0.3.16) il riquadro compare lo stesso sui dispositivi
+abilitati, con la scritta grande **«Qualcuno sta suonando alla porta»** al posto del video: stessi
+tasti (Chiudi e, se l'hai scelto, Apriporta), stesso conto alla rovescia, e un tocco sulla
+scritta lo chiude e ferma il suono. Sugli altri dispositivi, senza telecamera, resta solo la
+notifica.
 
 Nella 0.3.13 anche nella plancia della **targa** il tocco sul video apre davvero la finestra
 della telecamera di Home Assistant (prima non si apriva): la plancia resta sotto, coi suoi tasti,

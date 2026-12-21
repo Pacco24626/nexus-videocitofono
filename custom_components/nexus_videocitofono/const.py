@@ -147,8 +147,9 @@ FLOOR_DEBOUNCE_SEC = 12
 
 # Riquadro del fuoriporta (guardiano): alla suonata del fuoriporta, sui dispositivi abilitati,
 # compare il video di una telecamera scelta dal cliente (come la plancia della targa, ma senza
-# Rispondi ne' Autoaccensione). Vuota = nessun riquadro, resta la sola notifica. Ha senso solo
-# dove c'e' l'EVENT "Fuoriporta" (ponte/add-on con il plugin Vimar).
+# Rispondi ne' Autoaccensione). Vuota = sui dispositivi abilitati il riquadro mostra la scritta
+# "Qualcuno sta suonando alla porta" al posto del video (dalla 0.3.16); sugli altri resta la sola
+# notifica. Ha senso solo dove c'e' l'EVENT "Fuoriporta" (ponte/add-on con il plugin Vimar).
 CONF_FLOOR_CAMERA = "floor_camera"
 # Apriporta mostrato nel riquadro del fuoriporta (porta di casa: serratura, rele', script...).
 # Vuoto = nessun tasto. Si "preme" col servizio giusto per il dominio, come gli altri.

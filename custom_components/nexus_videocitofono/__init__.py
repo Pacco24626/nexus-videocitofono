@@ -70,6 +70,9 @@ _FRONTEND = f"{DOMAIN}_frontend_registered"
 _WS = f"{DOMAIN}_ws_registered"
 _SOUNDS_WWW = f"{DOMAIN}_suoni_www"  # nome del suono dell'utente -> si puo' servire da /local?
 _SOUNDS_WARNED = f"{DOMAIN}_suoni_avvisati"  # avvisi gia' scritti nel registro (uno per nome)
+# Versione del guardiano registrata come modulo del frontend (il «v» del suo indirizzo): una
+# pagina che ne ha caricato un'altra si ricarica da sola, a riposo (vedi guardian.js).
+_GUARDIAN_V = f"{DOMAIN}_guardian_v"
 
 
 @callback
@@ -229,7 +232,9 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
             tag = await hass.async_add_executor_job(_file_tag, path)
         except OSError:
             tag = ""
-        add_extra_js_url(hass, f"{GUARDIAN_URL}?v={VERSION}" + (f"-{tag}" if tag else ""))
+        versione = f"{VERSION}-{tag}" if tag else VERSION
+        add_extra_js_url(hass, f"{GUARDIAN_URL}?v={versione}")
+        hass.data[_GUARDIAN_V] = versione
         _LOGGER.debug("Nexus Videocitofono: guardiano registrato su %s", GUARDIAN_URL)
     except Exception as err:  # noqa: BLE001
         hass.data[_FRONTEND] = False
@@ -355,7 +360,8 @@ def _async_register_ws(hass: HomeAssistant) -> None:
             "autostart": None,  # button "Autoaccensione" (chiama la targa senza suonata); None se la marca non la supporta
             "talk_timeout_s": opt.get(CONF_TALK_TIMEOUT, DEFAULT_TALK_TIMEOUT),  # durata max conversazione: la plancia ci fa il conto alla rovescia
             "floor_ring": None,  # EVENT "Fuoriporta" (Vimar): la card ne mostra un'indicazione; None se la marca non ce l'ha
-            # Riquadro del fuoriporta nel guardiano: telecamera (None = nessun riquadro), apriporta
+            # Riquadro del fuoriporta nel guardiano: telecamera (None = al posto del video la
+            # scritta «Qualcuno sta suonando alla porta», solo sui dispositivi abilitati), apriporta
             # facoltativo, chiusura automatica e titolo (lo stesso della notifica del fuoriporta).
             "floor_camera": opt.get(CONF_FLOOR_CAMERA) or None,
             "floor_door": opt.get(CONF_FLOOR_DOOR) or None,
@@ -376,6 +382,9 @@ def _async_register_ws(hass: HomeAssistant) -> None:
             # quanto e' vecchio un fuoriporta (lo stato dell'EVENT e' l'ora della suonata).
             # Millesimi come lo stato dell'EVENT: Safari (iPhone/iPad) legge sicuro questo formato.
             "now": dt_util.utcnow().isoformat(timespec="milliseconds"),
+            # Versione del guardiano che Home Assistant fa caricare adesso (dalla 0.3.16): una
+            # pagina aperta prima di un aggiornamento ne ha un'altra e si ricarica da sola.
+            "guardian_v": hass.data.get(_GUARDIAN_V),
         }
         # Con l'add-on ON: le sue entita' (risolte per unique_id) VINCONO sui CONF_*
         # manuali, e la camera e' lo stream "intercom" dell'integrazione.

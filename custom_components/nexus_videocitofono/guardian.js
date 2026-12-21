@@ -7,12 +7,16 @@
  * l'interruttore per-dispositivo (ricordato in localStorage, per-origine).
  * Dalla 0.3.5: se nell'integrazione c'e' una telecamera per il fuoriporta, alla suonata del
  * fuoriporta apre un riquadro col suo video (Chiudi, Apriporta se impostato, chiusura a tempo).
+ * Dalla 0.3.8, senza telecamera, sui dispositivi abilitati il riquadro c'e' lo stesso, con la
+ * scritta «Qualcuno sta suonando alla porta» al posto del video.
  * La targa ha sempre la precedenza sul fuoriporta.
  * Dalla 0.3.6: il Rispondi della notifica apre la plancia con il segno ?nexus_vdc=rispondi; il
  * guardiano lo toglie dall'indirizzo e apre la plancia della chiamata (anche dove non e'
  * abilitato) finche' la chiamata e' in corso. La risposta parte dal tocco su Rispondi.
  * Dalla 0.3.8 (integrazione 0.3.16): suoneria nella pagina sui dispositivi abilitati, perche' sugli
  * iPad in Accesso Guidato la notifica di iOS non suona. Vedi «Suoneria in pagina» piu' sotto.
+ * Sempre dalla 0.3.8: dopo un aggiornamento dell'integrazione la pagina si ricarica da sola, a
+ * riposo, per prendere il guardiano nuovo. Vedi «Ricarica dopo un aggiornamento».
  */
 (function () {
   "use strict";
@@ -44,7 +48,7 @@
     });
   }
 
-  // ====================== Suonatore comune Nexus (v1) ======================
+  // ====================== Suonatore comune Nexus (v2) ======================
   // STESSO BLOCCO nel guardiano di Nexus Videocitofono e in quello di Nexus Tecnoalarm: va tenuto
   // identico nei due file. Il primo che si carica crea il suonatore su window, l'altro lo riusa;
   // una versione piu' nuova sostituisce la vecchia (chi lo usa lo richiede a ogni giro, mai una
@@ -63,7 +67,7 @@
   // suono a ripetizione riparte (quello a volte, se iOS l'ha fermato), e ogni 3 s si riprova se
   // risulta fermo.
   function nexusSuonatore() {
-    var VER = 1;
+    var VER = 2; // 2: occupato()
     var vec = window.__nexusSuonatore;
     if (vec && vec.ver >= VER) return vec;
     var S = { ver: VER };
@@ -191,6 +195,8 @@
       scegli();
     };
     S.spegni = function () { richieste = {}; ferma(); };
+    // Un suono in corso o in attesa? (la ricarica della pagina dopo un aggiornamento aspetta)
+    S.occupato = function () { return Object.keys(richieste).length > 0; };
     // Tocco con l'audio bloccato da iOS: dentro il gesto play() e' permesso. Prima si toglie un
     // «una volta» scaduto; se l'elemento e' gia' partito (tocco precedente) non si ricomincia.
     function gesto() {
@@ -224,7 +230,7 @@
     window.__nexusSuonatore = S;
     return S;
   }
-  // ==================== fine Suonatore comune Nexus (v1) ====================
+  // ==================== fine Suonatore comune Nexus (v2) ====================
 
   var PRESS = {
     button: ["button", "press"], input_button: ["input_button", "press"],
@@ -437,6 +443,8 @@
     ".spk ha-icon{--mdc-icon-size:17px}" +
     ".spk.on{background:#2E9E6B;color:#fff}" +
     ".vbg{color:#555;--mdc-icon-size:46px}" +
+    ".msg{background:var(--secondary-background-color,#F2F4F7);color:var(--primary-text-color,#1F2933);border-radius:14px;aspect-ratio:16/10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px;box-sizing:border-box;text-align:center;font-size:22px;font-weight:600;line-height:1.3;cursor:pointer}" +
+    ".msg ha-icon{--mdc-icon-size:56px;color:#E39B32}" +
     ".conn{position:absolute;inset:0;display:none;align-items:center;justify-content:center;gap:8px;background:rgba(20,20,20,.55);color:#E8E8E8;font-size:12px}" +
     ".conn.on{display:flex}" +
     ".conn .dot{width:8px;height:8px;border-radius:50%;background:#2E9E6B;animation:nxblink 1s ease-in-out infinite}" +
@@ -828,7 +836,10 @@
   // a HA (riavvio di HA compreso) e al ritorno in primo piano (skewStale messo dal listener).
   function maybeRefreshCfg(hass) {
     var w = Date.now(), p = perfNow();
-    if (lastPerf && Math.abs((w - lastWall) - (p - lastPerf)) > 2000) skewStale = true;
+    if (lastPerf && Math.abs((w - lastWall) - (p - lastPerf)) > 2000) {
+      skewStale = true;
+      segnaTocco(); // risveglio senza visibilitychange: conta come un tocco (ricarica)
+    }
     lastWall = w; lastPerf = p;
     var c = hass.connection;
     if (c && c !== connSeen && typeof c.addEventListener === "function") {
@@ -846,6 +857,10 @@
 
   function videoHTML(hass, c) {
     if (!c.camera) {
+      // Fuoriporta senza telecamera: la scritta, grande, al posto del video. Un tocco chiude.
+      if (c.text) {
+        return '<div class="msg" id="msg"><ha-icon icon="mdi:bell-ring"></ha-icon><span>' + esc(c.text) + '</span></div>';
+      }
       return '<div class="video" id="video"><ha-icon icon="mdi:cctv" style="--mdc-icon-size:46px;color:#bbb"></ha-icon></div>';
     }
     // Poster = snapshot istantaneo (entity_picture) mostrato subito; sopra, il <video>
@@ -888,6 +903,7 @@
 
   // Contenuto del riquadro del fuoriporta: telecamera e apriporta suoi, niente Rispondi ne'
   // Riaggancia, tasto Chiudi e conto alla rovescia sotto il titolo (col messaggio, se c'e').
+  // Senza telecamera, al posto del video la scritta (text).
   function floorView(hass) {
     var c = cfg || {};
     var s = c.floor_ring && hass.states[c.floor_ring];
@@ -895,6 +911,7 @@
     return {
       title: (c.floor_title || "Fuoriporta") + (msg ? ": " + msg : ""),
       camera: c.floor_camera || null,
+      text: c.floor_camera ? null : "Qualcuno sta suonando alla porta",
       door: c.floor_door || null,
       closeBtn: true,
       sub: true
@@ -969,6 +986,9 @@
       : function () { activate(getHass() || hass, c.door); };
     if (c.hangup && $("hangup")) $("hangup").onclick = function () { activate(getHass() || hass, c.hangup); userDismiss(); };
     if ($("chiudi")) $("chiudi").onclick = userDismiss;
+    // Fuoriporta senza telecamera: un tocco sulla scritta chiude il riquadro (il suono si ferma
+    // gia' col tocco, qui sopra).
+    if ($("msg")) $("msg").onclick = userDismiss;
     // Tocco sul video: la vista della telecamera di HA (more-info). L'evento va mandato a
     // <home-assistant>, che lo ascolta solo su se stesso: l'overlay sta fuori, in document.body.
     if (c.camera && $("video")) $("video").onclick = mode === "floor"
@@ -1106,7 +1126,11 @@
   }
   function floorTick(hass, now) {
     var shown = !!host && mode === "floor";
-    if (!cfg.floor_ring || !cfg.floor_camera) { if (shown) close(); return; }
+    if (!cfg.floor_ring) { if (shown) close(); return; }
+    // Senza telecamera il riquadro e' solo la scritta: serve ai tablet a muro (dispositivi
+    // abilitati), non a chi apre la plancia della notifica (la notifica l'ha appena letta, e la
+    // card mostra gia' il fuoriporta).
+    if (!cfg.floor_camera && !lsGet()) { if (shown) close(); floorSeen(hass); return; }
     var ts = floorStamp(hass);
     var fresh = !!ts && ts !== floorTs;
     // Scarto d'orologio in rilettura (orologio saltato, ritorno in primo piano, riconnessione):
@@ -1421,9 +1445,132 @@
     var age = (Date.now() - skewMs) - intent;
     return age <= ANS_MAX_MS && age >= -60000;
   }
+
+  // ====================== Ricarica dopo un aggiornamento ======================
+  // Una pagina sempre aperta (tablet a muro) continua a usare il guardiano con cui si e' aperta:
+  // dopo un aggiornamento dell'integrazione si ricarica da sola, per prendere quello nuovo.
+  // La versione di questa pagina e' quella nell'indirizzo che Home Assistant ha messo nella
+  // pagina (import("...guardian.js?v=...") in uno script, o il src di un tag <script>); quella
+  // attuale la dice la configurazione (guardian_v). Una volta per versione (sessionStorage: se la
+  // pagina ricaricata avesse ancora il guardiano vecchio, niente giri a vuoto), solo dove il
+  // guardiano e' abilitato e solo a riposo:
+  // - Home Assistant avviato del tutto e collegato, e 10 s di quiete dopo ogni momento di
+  //   passaggio (ritorno in primo piano, riconnessione, orologio saltato, rilettura della
+  //   config): intanto si decide una suonata arrivata mentre la pagina dormiva, e il guardiano
+  //   dell'allarme riconferma i suoi stati;
+  // - videocitofono non occupato (vdcOccupato): niente plancia, riquadro o vista aperti, niente
+  //   chiamata ne' conversazione, nessuna suonata recente;
+  // - nessun suono del suonatore comune, tastierino dell'allarme chiuso;
+  // - nessun tocco ne' tasto nell'ultimo minuto (tempo di parete: il sonno conta come quiete;
+  //   lo schermo che si sveglia conta come un tocco, perche' il tocco che lo sveglia non
+  //   arriva alla pagina: visibilitychange, o l'orologio saltato visto da maybeRefreshCfg);
+  // - solo nelle plance e nella Panoramica (pannelli «lovelace» e «home» coi suoi riepiloghi),
+  //   mai con una plancia in modifica, con una finestra di Home Assistant aperta ne' col fuoco
+  //   in un riquadro esterno (iframe, dove i tocchi non si vedono): altrove ci puo' essere
+  //   lavoro non salvato;
+  // - tre giri di fila cosi': una pagina gelata senza che il guardiano se ne accorga (niente
+  //   visibilitychange) riprende con un giro che arriva prima dei messaggi rimasti in coda.
+  var GUARDIAN_PATH = "/nexus_videocitofono/guardian.js";
+  var RICARICA_KEY = "nexus_vdc_ricarica";
+  var RIPOSO_TOCCO_MS = 60000;
+  var RIPOSO_PASSAGGIO_MS = 10000;
+  var RIPOSO_TARGA_MS = 180000;
+  var GIRI_A_RIPOSO = 3;
+  var PANNELLI_RICARICABILI = { lovelace: true, home: true, light: true, security: true, climate: true, maintenance: true };
+  var ultimoTocco = Date.now(); // apertura della pagina: il primo minuto vale come un tocco
+  var quieteDa = perfNow(); // ultimo momento di passaggio (perfNow)
+  var giriRiposo = 0; // giri di fila con la pagina a riposo
+  function versioneCaricata(percorso) {
+    try {
+      var tutti = document.getElementsByTagName("script");
+      for (var i = 0; i < tutti.length; i++) {
+        var t = tutti[i].src || tutti[i].textContent || "";
+        var k = t.indexOf(percorso + "?v=");
+        if (k < 0) continue;
+        var m = /^[^"'`\s)&#]+/.exec(t.slice(k + percorso.length + 3));
+        if (m) return m[0];
+      }
+    } catch (e) {}
+    return null;
+  }
+  var MY_V = versioneCaricata(GUARDIAN_PATH);
+  function segnaTocco() { ultimoTocco = Date.now(); }
+  document.addEventListener("pointerdown", segnaTocco, true);
+  document.addEventListener("keydown", segnaTocco, true);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) segnaTocco(); });
+  // Il fuoco e' dentro un riquadro esterno (iframe), anche dentro gli shadow root.
+  function fuocoInRiquadro() {
+    var a = document.activeElement;
+    for (var n = 0; a && a.shadowRoot && a.shadowRoot.activeElement && n < 64; n++) a = a.shadowRoot.activeElement;
+    return !!a && a.tagName === "IFRAME";
+  }
+  function paginaRicaricabile(hass) {
+    var p = hass.panels && hass.panelUrl ? hass.panels[hass.panelUrl] : null;
+    if (!p || !PANNELLI_RICARICABILI[p.component_name]) return false;
+    if (/[?&]edit=1(&|$)/.test(String(location.search || ""))) return false;
+    // Finestra di Home Assistant aperta (impostazioni di un'entita' o di un'area, «Modifica
+    // Panoramica», vista di un'entita'): il suo gestore la segna nella history della pagina.
+    var hs = window.history ? history.state : null;
+    if (hs && hs.dialog) return false;
+    return !fuocoInRiquadro();
+  }
+  // Suoni in corso o in attesa (anche dell'allarme) e tastierino dell'allarme aperto dal
+  // guardiano di Nexus Tecnoalarm (sta direttamente nel body).
+  function altriAlLavoro() {
+    var S = window.__nexusSuonatore;
+    if (S && typeof S.occupato === "function" && S.occupato()) return true;
+    return !!document.querySelector("body > nexus-tecnoalarm-allarme");
+  }
+  // Suonata recente. Targa: tre minuti dall'ultimo cambio del sensore di chiamata (o il tempo di
+  // tenuta, se piu' lungo): senza lo Stato del ponte non si sa quando finisce la conversazione, e
+  // chi ha svegliato il tablet puo' stare per rispondere dalla card. Fuoriporta: il tempo del suo
+  // riquadro, cosi' la pagina ricaricata non lo riapre per una suonata gia' vista.
+  function suonataRecente(hass) {
+    var t = Date.now() - skewMs;
+    var c = cfg.call_sensor ? hass.states[cfg.call_sensor] : null;
+    if (c && t - Date.parse(c.last_changed) < Math.max(RIPOSO_TARGA_MS, holdMs())) return true;
+    return t - Date.parse(floorStamp(hass)) < floorMs();
+  }
+  // Videocitofono occupato: plancia, riquadro o vista aperti, Rispondi della notifica in attesa,
+  // chiamata o conversazione in corso, suonata recente. Vale anche dove il guardiano non e'
+  // abilitato (risposta dalla card): lo chiede da fuori anche la ricarica di Nexus Tecnoalarm.
+  function vdcOccupato(hass) {
+    if (host || intent || moreInfoEnt) return true;
+    if (!cfg || !hass || !hass.states) return false;
+    return statoActive(hass) === true || callIsOn(hass) || suonataRecente(hass);
+  }
+  window.__nexusVdcOccupato = function () {
+    try { return vdcOccupato(getHass()); } catch (e) { return false; }
+  };
+  // Versione nuova e pagina a riposo, in questo giro.
+  function ricaricaAmmessa(hass) {
+    if (!hass || !hass.states) return false;
+    var hc = hass.config;
+    if (skewStale || cfgBusy || hass.connected === false || (hc && hc.state && hc.state !== "RUNNING")) {
+      quieteDa = perfNow();
+      return false;
+    }
+    if (!MY_V || !cfg || !cfg.guardian_v || cfg.guardian_v === MY_V || !lsGet()) return false;
+    if (perfNow() - quieteDa < RIPOSO_PASSAGGIO_MS) return false;
+    if (Date.now() - ultimoTocco < RIPOSO_TOCCO_MS) return false;
+    return !vdcOccupato(hass) && !altriAlLavoro() && paginaRicaricabile(hass);
+  }
+  function forseRicarica(hass) {
+    if (!ricaricaAmmessa(hass)) { giriRiposo = 0; return; }
+    if (++giriRiposo < GIRI_A_RIPOSO) return;
+    var v = String(cfg.guardian_v);
+    try {
+      if (sessionStorage.getItem(RICARICA_KEY) === v) return;
+      sessionStorage.setItem(RICARICA_KEY, v);
+      if (sessionStorage.getItem(RICARICA_KEY) !== v) return;
+    } catch (e) { return; }
+    try { location.reload(); } catch (e) {}
+  }
+
   function giro() {
     tick();
     try { soundTick(); } catch (e) {}
+    try { forseRicarica(getHass()); } catch (e) {}
   }
 
   setInterval(giro, 1000);
