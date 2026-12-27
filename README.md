@@ -101,7 +101,9 @@ notifiche**, e non c'è un'impostazione per cambiarlo: lo squillo lo fa la pagin
   screensaver e una notifica di risveglio che accende lo schermo anche dallo standby. Chi è
   anche tra i telefoni da avvisare riceve solo la notifica della suonata, che lo accende già
   (se in tutti e due gli elenchi è indicato col suo `mobile_app_…`, non tramite un gruppo).
-  Con l'app in primo piano la notifica di risveglio non mostra banner e non suona. Si cancella
+  Con l'app in primo piano la notifica di risveglio non mostra il banner ma porta ancora il
+  suono: in Accesso Guidato iOS non lo fa sentire e suona solo la pagina, fuori dall'Accesso
+  Guidato si sente anche quello di iOS. Si cancella
   con la risposta o con un pulsante della notifica, a fine chiamata (non prima di 30 secondi,
   perché arrivi) e, per il fuoriporta, dopo 30 secondi. Lo stesso tablet va abilitato anche
   per il guardiano, perché è lì che la pagina suona. Comando e notifica passano in locale se

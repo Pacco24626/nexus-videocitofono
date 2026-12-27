@@ -171,10 +171,11 @@ KIOSK_HIDE_MESSAGE = "kiosk_hide_screensaver"
 KIOSK_DEBOUNCE_SEC = 12  # anti-raffica: una sola sveglia per suonata (come il fuoriporta)
 # Notifica di risveglio agli stessi kiosk (dalla 0.3.16), insieme al comando: il comando da solo
 # non accende lo schermo di un iPad in standby, una notifica si'. Va ai kiosk che non ricevono
-# gia' la notifica della suonata (quella li accende gia'). Con l'app in primo piano niente banner
-# ne' suono: la pagina suona da se'. Si cancella (a chi l'ha ricevuta) con la risposta o un
-# pulsante della notifica, a una ricarica dell'integrazione, a
-# fine chiamata (ma non prima di KIOSK_WAKE_MIN_SEC: un sensore a impulso torna OFF subito, e la
+# gia' la notifica della suonata (quella li accende gia'). Con l'app in primo piano niente banner;
+# il suono iOS resta, ma in Accesso Guidato iOS non lo fa sentire (suona la pagina). Si cancella
+# (a chi l'ha ricevuta) con la risposta o un pulsante della notifica, a una ricarica
+# dell'integrazione, a fine chiamata (ma non prima di KIOSK_WAKE_MIN_SEC: un sensore a impulso
+# torna OFF subito, e la
 # cancellazione non deve arrivare prima della notifica) e, per il fuoriporta, dopo
 # KIOSK_WAKE_MIN_SEC (non ha una fine).
 KIOSK_WAKE_TAG = "vimar_vdc_wake"

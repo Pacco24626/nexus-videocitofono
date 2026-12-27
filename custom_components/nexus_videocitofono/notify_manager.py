@@ -572,8 +572,10 @@ class NotifyManager:
             "priority": "high",
             "ttl": 0,
             "notification_icon": "mdi:doorbell" if floor else "mdi:doorbell-video",
-            # App in primo piano (tablet gia' sveglio): niente banner sopra la plancia ne' suono,
-            # la pagina suona da se'. In standby arriva normale e accende lo schermo.
+            # App in primo piano (tablet gia' sveglio): niente banner sopra la plancia. Il suono
+            # resta, perche' la Companion lo aggiunge quando la notifica ne ha uno: in Accesso
+            # Guidato iOS non lo fa sentire e suona solo la pagina, fuori si sentono tutti e due.
+            # In standby arriva normale e accende lo schermo.
             "presentation_options": list(KIOSK_WAKE_PRESENTATION),
             # iOS: come la notifica della suonata (critica di default, passa il «Non disturbare»).
             # In Accesso Guidato iOS non la fa suonare; fuori, il suono una volta.
